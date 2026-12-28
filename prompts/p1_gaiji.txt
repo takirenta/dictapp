@@ -1,0 +1,39 @@
+# Task: EPWING gaiji (external character) bitmap API in the Rust core
+
+Repo (worktree root = cwd): dictapp. ONLY edit files under `core/` (csrc/shim.c, src/lib.rs, src/bin/*, API.md).
+Do NOT touch `app/` or `core/Cargo.toml` deps (cc build-dep already present). Do NOT touch files outside core/ except core/API.md.
+
+Context
+- `core/csrc/shim.c` wraps libeb 4.4.3 (headers in ~/.local/include/eb, static lib ~/.local/lib/libeb.a).
+- `book_open()` installs hooks `EB_HOOK_NARROW_FONT` / `EB_HOOK_WIDE_FONT` whose callback currently calls
+  `eb_write_text_string(book, "*")` (EUC-JP safe ASCII placeholder).
+- Reference implementation of gaiji handling: `~/.hermes/cache/scratch/eblook/eblook-1.6.1/eblook.c` (function `hook_font`, around line 2380-2430) — read it.
+- Useful libeb API (see ~/.local/include/eb/font.h):
+  eb_set_font(book, EB_Font_Code), eb_narrow_font_width(book,&w)/eb_wide_font_width(book,&w),
+  eb_font_height2(font_code,&h), eb_narrow_font_character_bitmap(book, code, bitmap),
+  eb_wide_font_character_bitmap(book, code, bitmap), eb_bitmap_to_png(bitmap,width,height,png,&png_len).
+  EB_FONT_16 is the base font code (check defs.h for values).
+
+Requirements
+1. In shim.c: change the font hook so that instead of "*" it writes an ASCII marker
+   `[[G:<wide0or1>:<code_decimal>]]` into the text stream via eb_write_text_string (ASCII only: EUC-JP safe).
+   Use the hook_code (EB_HOOK_WIDE_FONT -> wide=1, EB_HOOK_NARROW_FONT -> wide=0) and argv[0] as the character code.
+   The hook must never abort text reading (return EB_SUCCESS or whatever libeb expects; test that the full
+   entry text is still returned).
+2. Add a C function to shim.c:
+   `int gaiji_png(void *vh, int wide, int code, char *out, int outsz);`
+   It must: eb_set_font on the book (try EB_FONT_16, fall back to whatever font list contains),
+   compute width/height (narrow/wide), fetch the glyph bitmap, convert to PNG with eb_bitmap_to_png,
+   copy PNG bytes into `out` (<= outsz) and return the PNG byte length, or a negative code on error.
+3. Add `pub fn gaiji_png(...)` wrapper in core/src/lib.rs (return Vec<u8> or Result).
+4. Write `core/API.md` documenting the C prototypes added (header declarations to mirror in app/Sources/CEBP/include/cebp.h later).
+5. Add `core/src/bin/gaiji.rs`: open HOME/Dictionaries/epwing/1.Kokugo/Kojien, select subbook 0,
+   search 民主主義 (method 0), read hit 0 text, print all `[[G:...]]` markers found (expect at least one),
+   take the first marker, call gaiji_png, write to /tmp/gaiji_test.png, print the byte length and check the PNG magic.
+
+Verify (must all pass before you commit):
+  cd core && cargo build --release
+  ./target/release/gaiji           # prints markers, PNG size > 0, magic ok
+  ./target/release/probe "$HOME/Dictionaries/epwing/1.Kokugo/Kojien" 民主主義   # full text still returned, no crash
+Then `git add -A && git commit -m "core: gaiji bitmap API"`.
+Report: files changed, exact marker format, verify output, commit hash.

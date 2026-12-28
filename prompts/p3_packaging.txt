@@ -1,0 +1,36 @@
+# Task: packaging scripts + README (app bundle, dmg)
+
+Repo (worktree root = cwd): dictapp. ONLY add new files: `scripts/`, `README.md`.
+Do NOT modify app/Sources/**, core/**, app/Package.swift.
+
+Context
+- `app/` is a SwiftPM executable package (SwiftUI app). Build command:
+  `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release`
+  Produces `.build/release/DictApp` (a bare Mach-O executable, no bundle).
+- It links a Rust static lib with absolute paths already in app/Package.swift (worktree-safe).
+- Target OS: macOS 13+ arm64 (Xcode 27.3 installed).
+
+Requirements
+1. `scripts/build_app.sh` (bash, set -euo pipefail):
+   - build the release binary (with DEVELOPER_DIR export inside the script),
+   - assemble `build/DictApp.app/Contents/{MacOS/DictApp,Info.plist,PkgInfo}` (Info.plist: CFBundleName DictApp,
+     CFBundleDisplayName DictApp, CFBundleIdentifier local.hermes.dictapp, CFBundleExecutable DictApp,
+     CFBundlePackageType APPL, CFBundleShortVersionString 0.1.0, CFBundleVersion 1, LSMinimumSystemVersion 13.0,
+     NSHighResolutionCapable true, NSPrincipalClass NSApplication, CFBundleIconFile AppIcon if icon exists),
+   - ad-hoc sign: `codesign --force --sign - build/DictApp.app`,
+   - print the resulting bundle path.
+2. `scripts/make_dmg.sh`: run build_app.sh then `hdiutil create -volname DictApp -srcfolder build/DictApp.app -ov -format UDZO build/DictApp-0.1.0-alpha.dmg` (set -euo pipefail).
+3. `README.md` in Japanese: 何のアプリか (EPWING 辞書ビューア新規 macOS アプリ、SwiftUI+Rust+libeb)、現状の機能
+   (辞書フォルダ走査 154冊、前方/後方/完全検索、ダークモード)、既知の制限 (外字は "*"、1辞書ずつ、全文検索なし、
+   未署名、App Storeなし)、ビルド/実行手順 (Xcode必須、DEVELOPER_DIR、scripts/build_app.sh)、辞書の置き場所
+   (~/Dictionaries/epwing)、ライセンス (アプリ独自コード + libeb BSD-3)、辞書データは同梱しない旨。
+   Keep it factual — do not invent features that do not exist.
+4. `scripts/README.md` optional: 1 short paragraph on usage.
+
+Verify:
+  bash -n scripts/build_app.sh scripts/make_dmg.sh
+  bash scripts/build_app.sh    (must succeed; report the .app path and `codesign -dv` output)
+  bash scripts/make_dmg.sh     (must produce the dmg; report its size)
+  `ls -la build/` output
+Then `git add -A && git commit -m "packaging: app bundle + dmg scripts + README"`.
+Report: files added, verify output, commit hash.

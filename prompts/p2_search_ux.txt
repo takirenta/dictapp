@@ -1,0 +1,33 @@
+# Task: SwiftUI search UX (search methods, sidebar filter, debounce)
+
+Repo (worktree root = cwd): dictapp. ONLY edit `app/Sources/DictApp/DictApp.swift`.
+Do NOT touch core/, Package.swift, app/Sources/CEBP/, or anything else.
+
+Context
+- The app is SwiftUI, macOS 13+, built with SwiftPM: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+  (Xcode 27.3 is installed; CLT alone lacks SwiftUI macros, so the env var is required).
+- It links a prebuilt Rust static lib with absolute path `-L /Users/bj/hermes-workspace/dictapp/core/target/release -ldictcore`
+  in app/Package.swift (already configured; do not change).
+- C API available via `import CEBP`:
+  int dict_init(void);
+  void *book_open(const char *path);
+  int book_select(void *h, int idx);
+  int book_search(void *h, int method, const char *word, int max);   // method: 0=prefix(word), 1=endword(suffix), 2=exactword
+  int book_hit_heading(void *h, int i, char *out, int outsz);
+  int book_hit_text(void *h, int i, char *out, int outsz);
+  void book_close(void *h);
+  int scan_books_c(const char *root, char *out, int outsz);   // "path\ttitle\n" lines
+- Current DictModel: scans ~/Dictionaries/epwing (154 books), picks a default dictionary, searches only on Enter.
+
+Requirements (all inside DictApp.swift)
+1. Search method: add a segmented Picker "前方一致 / 後方一致 / 完全一致" mapping to method 0/1/2, and pass it to book_search.
+2. Sidebar filter: a TextField above the dictionary List filtering the 154 items by title (case/diacritic-insensitive contains).
+3. Debounce: search automatically 0.25s after the query stops changing (keep Enter/⌘Return working too). Use Task + sleep cancellation; keep it @MainActor-safe.
+4. Empty state: when query is non-empty and hits are empty, show "該当なし" in the detail pane.
+5. Status line: show "N 件 / 0.003 秒 / 辞書タイトル".
+6. Keep the debug build warning-free if practical; do not change visual language (system colors, standard controls, macOS 13 APIs only).
+
+Verify (must pass):
+  DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   (in app/, must succeed; do NOT launch the GUI)
+Then `git add -A && git commit -m "app: search methods, sidebar filter, debounce"`.
+Report: diff summary, build output tail, commit hash.
