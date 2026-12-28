@@ -1486,7 +1486,6 @@ struct ContentView: View {
     @FocusState private var queryFocused: Bool
     @State private var dictHovering = false
     @State private var toastMessage: String?
-    @State private var showCitationMenu = false
     @State private var toastSerial = 0
 
     @AppStorage("fontSize") private var fontSize: Double = 13
@@ -1730,10 +1729,6 @@ struct ContentView: View {
         showToast("引用をコピーしました")
     }
 
-    private func copyBody(_ hit: Hit) {
-        copyToPasteboard(plainBody(for: hit))
-        showToast("コピーしました")
-    }
 
     private func saveNote(for hit: Hit) {
         let folderPath: String
@@ -2174,32 +2169,8 @@ struct ContentView: View {
 
     /// Split button: pill copies the citation; the chevron opens a small menu (plain citation / body only).
     private func citationControls(_ hit: Hit, palette p: DSPalette) -> some View {
-        HStack(spacing: DS.sp4) {
-            PillButton(title: "引用をコピー", primary: true, palette: p) {
-                copyCitation(hit)
-            }
-            Button {
-                showCitationMenu = true
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color.white)
-                    .frame(width: 26, height: DS.controlH)
-                    .background(Capsule().fill(p.accent))
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .popover(isPresented: $showCitationMenu, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Button("引用をコピー（Markdown）") { copyCitation(hit, format: "markdown"); showCitationMenu = false }
-                    Button("引用をコピー（プレーン）") { copyCitation(hit, format: "plain"); showCitationMenu = false }
-                    Divider()
-                    Button("本文だけコピー") { copyBody(hit); showCitationMenu = false }
-                }
-                .buttonStyle(.borderless)
-                .padding(DS.sp8)
-                .frame(minWidth: 220, alignment: .leading)
-            }
+        PillButton(title: "引用をコピー", primary: true, palette: p) {
+            copyCitation(hit)
         }
     }
 
