@@ -5,6 +5,8 @@ use std::os::raw::{c_char, c_int, c_void};
 
 use rusqlite::{params, params_from_iter, types::Value, Connection};
 
+pub mod mdict;
+
 mod ffi {
     use super::*;
     extern "C" {
@@ -459,4 +461,90 @@ pub extern "C" fn ft_search_c(
         }
     }
     hits.len().min(c_int::MAX as usize) as c_int
+}
+
+fn mdict_sanitize_field(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c == '\n' || c == '\t' || c == '\r' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+fn mdict_write_lines(out: *mut c_char, outsz: c_int, buf: &str) {
+    if out.is_null() || outsz <= 0 {
+        return;
+    }
+    let cap = (outsz as usize).saturating_sub(1);
+    let mut end = 0usize;
+    for line in buf.split_inclusive('\n') {
+        if end + line.len() > cap {
+            break;
+        }
+        end += line.len();
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(buf.as_ptr(), out as *mut u8, end);
+        *out.add(end) = 0;
+    }
+}
+
+/// C entry for Swift: search an MDX file and write `heading\tbody\n` lines into
+/// `out`. Tabs/newlines inside fields become spaces; output is NUL-terminated
+/// and truncated only at a complete line boundary. Returns the hit count
+/// (>= 0), or -1 on error.
+#[no_mangle]
+pub extern "C" fn mdict_search_c(
+    mdx_path: *const c_char,
+    query: *const c_char,
+    method: c_int,
+    limit: c_int,
+    out: *mut c_char,
+    outsz: c_int,
+) -> c_int {
+    let (Some(path), Some(q)) = (ft_c_str(mdx_path), ft_c_str(query)) else {
+        return -1;
+    };
+    let hits = match mdict::search(&path, &q, method, limit) {
+        Ok(h) => h,
+        Err(_) => return -1,
+    };
+    let mut buf = String::new();
+    for (heading, body) in &hits {
+        buf.push_str(&mdict_sanitize_field(heading));
+        buf.push('\t');
+        buf.push_str(&mdict_sanitize_field(body));
+        buf.push('\n');
+    }
+    mdict_write_lines(out, outsz, &buf);
+    hits.len().min(c_int::MAX as usize) as c_int
+}
+
+/// C entry for Swift: walk `root` (depth <= 6) for `*.mdx` files and write
+/// `path\ttitle\n` lines (title = file stem), sorted by path. Output is
+/// NUL-terminated and truncated only at a complete line boundary. Returns the
+/// file count (>= 0), or -1 on error.
+#[no_mangle]
+pub extern "C" fn mdict_scan_c(
+    root: *const c_char,
+    out: *mut c_char,
+    outsz: c_int,
+) -> c_int {
+    let Some(root) = ft_c_str(root) else {
+        return -1;
+    };
+    let files = mdict::scan_mdx_files(&root);
+    let mut buf = String::new();
+    for (path, title) in &files {
+        buf.push_str(&mdict_sanitize_field(path));
+        buf.push('\t');
+        buf.push_str(&mdict_sanitize_field(title));
+        buf.push('\n');
+    }
+    mdict_write_lines(out, outsz, &buf);
+    files.len().min(c_int::MAX as usize) as c_int
 }

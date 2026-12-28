@@ -109,3 +109,29 @@ nonisolated static func fullTextIndexURL(for bookPath: String) -> URL;
 // Searches via ft_search_c (limit 100) off the main thread when fullText is on,
 // stripping [[G:wide:code]] gaiji markers from body text.
 ```
+
+## MDict (.mdx) search C ABI exports
+
+Backed by the `wodix` crate (`core/src/mdict.rs`). Search methods:
+`0` = prefix (index prefix search), `1` = suffix (case-insensitive linear scan),
+`2` = exact lookup. Bodies are converted from HTML to plain text and capped at
+~1200 characters.
+
+```c
+/* Search the MDX file at `mdx_path` for `query` using `method` (0 prefix,
+ * 1 suffix, 2 exact), returning at most `limit` hits.
+ * Writes one `heading\tbody\n` line per hit into `out`, replacing any '\n'
+ * or '\t' inside heading/body with a single space, and NUL-terminates `out`.
+ * Output is truncated cleanly at a line boundary so a UTF-8 character or a
+ * line is never split. Returns the number of hits (>= 0), or -1 on error.
+ */
+int mdict_search_c(const char *mdx_path, const char *query, int method,
+                   int limit, char *out, int outsz);
+
+/* Walk `root` (depth <= 6), find all *.mdx files, and write sorted
+ * `path\ttitle\n` lines into `out` (title = file stem). Output is
+ * NUL-terminated and truncated cleanly at a line boundary. Returns the file
+ * count (>= 0), or -1 on error.
+ */
+int mdict_scan_c(const char *root, char *out, int outsz);
+```

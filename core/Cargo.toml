@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 rusqlite = { version = "0.32", features = ["bundled"] }
+wodix = "0.1.0"
 
 [build-dependencies]
 cc = "1"
