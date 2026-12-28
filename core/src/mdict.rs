@@ -96,18 +96,114 @@ fn is_newline_tag(tag: &str) -> bool {
     )
 }
 
+fn find_tag_end(b: &[u8], start: usize) -> Option<usize> {
+    let mut i = start;
+    let mut quote: Option<u8> = None;
+    while i < b.len() {
+        let c = b[i];
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => {
+                if c == b'\'' || c == b'"' {
+                    quote = Some(c);
+                } else if c == b'>' {
+                    return Some(i);
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Extract the raw `src` attribute value from an `<img ...>` tag body.
+fn img_src(tag: &str) -> Option<&str> {
+    let t = tag.trim_start();
+    if t.starts_with('/') {
+        return None;
+    }
+    let name_end = t
+        .find(|c: char| c.is_ascii_whitespace() || c == '/')
+        .unwrap_or(t.len());
+    if !t[..name_end].eq_ignore_ascii_case("img") {
+        return None;
+    }
+    let b = t.as_bytes();
+    let mut i = name_end;
+    while i < b.len() {
+        while i < b.len() && (b[i].is_ascii_whitespace() || b[i] == b'/') {
+            i += 1;
+        }
+        if i >= b.len() {
+            break;
+        }
+        let attr_start = i;
+        while i < b.len()
+            && !b[i].is_ascii_whitespace()
+            && b[i] != b'='
+            && b[i] != b'/'
+            && b[i] != b'>'
+        {
+            i += 1;
+        }
+        let attr = &t[attr_start..i];
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let mut value: Option<&str> = None;
+        if i < b.len() && b[i] == b'=' {
+            i += 1;
+            while i < b.len() && b[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < b.len() && (b[i] == b'\'' || b[i] == b'"') {
+                let q = b[i];
+                let value_start = i + 1;
+                i += 1;
+                while i < b.len() && b[i] != q {
+                    i += 1;
+                }
+                value = Some(&t[value_start..i]);
+                if i < b.len() {
+                    i += 1;
+                }
+            } else {
+                let value_start = i;
+                while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'>' {
+                    i += 1;
+                }
+                value = Some(&t[value_start..i]);
+            }
+        }
+        if attr.eq_ignore_ascii_case("src") {
+            if let Some(v) = value {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
 fn tags_to_newlines_and_text(html: &str) -> String {
     let b = html.as_bytes();
     let mut out = String::with_capacity(html.len());
     let mut i = 0usize;
     while i < b.len() {
         if b[i] == b'<' {
-            if let Some(rel) = html[i..].find('>') {
-                let tag = &html[i + 1..i + rel];
-                if is_newline_tag(tag) {
+            if let Some(gt) = find_tag_end(b, i + 1) {
+                let tag = &html[i + 1..gt];
+                if let Some(src) = img_src(tag) {
+                    out.push_str("[[I:");
+                    out.push_str(src);
+                    out.push_str("]]");
+                } else if is_newline_tag(tag) {
                     out.push('\n');
                 }
-                i += rel + 1;
+                i = gt + 1;
                 continue;
             }
             out.push('<');
@@ -146,25 +242,46 @@ fn decode_entity_body(body: &str) -> Option<char> {
 fn decode_entities(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
-    while let Some(pos) = rest.find('&') {
-        out.push_str(&rest[..pos]);
-        let after = &rest[pos..];
-        let semi = after
-            .char_indices()
-            .take(32)
-            .find(|&(_, c)| c == ';')
-            .map(|(i, _)| i);
-        if let Some(semi) = semi {
-            if let Some(ch) = decode_entity_body(&after[1..semi]) {
-                out.push(ch);
-                rest = &after[semi + 1..];
-                continue;
+    while !rest.is_empty() {
+        let marker_pos = rest.find("[[I:");
+        let amp_pos = rest.find('&');
+        match (marker_pos, amp_pos) {
+            (Some(m), a) if a.map_or(true, |p| m < p) => {
+                out.push_str(&rest[..m]);
+                let marker = &rest[m..];
+                if let Some(rel) = marker[4..].find("]]") {
+                    let close = 4 + rel + 2;
+                    out.push_str(&marker[..close]);
+                    rest = &marker[close..];
+                } else {
+                    out.push_str(marker);
+                    rest = "";
+                }
+            }
+            (_, Some(pos)) => {
+                out.push_str(&rest[..pos]);
+                let after = &rest[pos..];
+                let semi = after
+                    .char_indices()
+                    .take(32)
+                    .find(|&(_, c)| c == ';')
+                    .map(|(i, _)| i);
+                if let Some(semi) = semi {
+                    if let Some(ch) = decode_entity_body(&after[1..semi]) {
+                        out.push(ch);
+                        rest = &after[semi + 1..];
+                        continue;
+                    }
+                }
+                out.push('&');
+                rest = &after[1..];
+            }
+            (Some(_), None) | (None, None) => {
+                out.push_str(rest);
+                break;
             }
         }
-        out.push('&');
-        rest = &after[1..];
     }
-    out.push_str(rest);
     out
 }
 
@@ -240,6 +357,47 @@ impl OpenedDictionary {
             Self::Parsed(d) => search_in(d.as_ref(), query, method, limit),
         }
     }
+
+    fn resource(&self, name: &str) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Mapped(d) => load_resource(d.resources(), name),
+            Self::Parsed(d) => load_resource(d.resources(), name),
+        }
+    }
+}
+
+fn load_resource(resources: &wodix::Resources, name: &str) -> Result<Vec<u8>, String> {
+    let stripped = name
+        .strip_prefix('/')
+        .or_else(|| name.strip_prefix('\\'))
+        .unwrap_or(name);
+    let swapped: String = name
+        .chars()
+        .map(|c| match c {
+            '/' => '\\',
+            '\\' => '/',
+            other => other,
+        })
+        .collect();
+    let bases = [name, stripped, swapped.as_str()];
+    let mut candidates: Vec<String> = Vec::new();
+    for base in bases {
+        if !candidates.iter().any(|c| c == base) {
+            candidates.push(base.to_string());
+        }
+    }
+    for base in bases {
+        let lower = base.to_lowercase();
+        if !candidates.iter().any(|c| c == &lower) {
+            candidates.push(lower);
+        }
+    }
+    for candidate in candidates {
+        if let Ok(bytes) = resources.load(&candidate) {
+            return Ok(bytes.as_ref().to_vec());
+        }
+    }
+    Err("resource not found".to_string())
 }
 
 fn opened(path: &str) -> Result<OpenedDictionary, String> {
@@ -374,6 +532,12 @@ pub fn search(
     dictionary.search(query, method, limit)
 }
 
+/// Load a binary resource (from a neighboring `.mdd`) associated with an MDX file.
+pub fn resource(path: &str, name: &str) -> Result<Vec<u8>, String> {
+    let dictionary = opened(path)?;
+    dictionary.resource(name)
+}
+
 /// Number of entries in a cached-opened MDX dictionary.
 pub fn cached_entry_count(path: &str) -> Result<usize, String> {
     Ok(opened(path)?.entries_len())
@@ -452,5 +616,16 @@ mod tests {
     fn html_to_text_collapses_newlines_and_trims() {
         let text = html_to_text("  <p>a</p>\n\n\n\n<p>b</p>  ");
         assert_eq!(text, "a\n\nb");
+    }
+
+    #[test]
+    fn html_to_text_keeps_img_markers() {
+        let html = "<p>A<img src=\"img/one.png?v=1&amp;x=2\">B\
+                    <img alt='x' src='pic/two.jpg?q=a&b=c'/><br>C</p>";
+        let text = html_to_text(html);
+        assert!(text.contains("[[I:img/one.png?v=1&amp;x=2]]"), "{text}");
+        assert!(text.contains("[[I:pic/two.jpg?q=a&b=c]]"), "{text}");
+        assert!(text.contains("A[[I:"));
+        assert!(text.contains("B[[I:"));
     }
 }

@@ -548,3 +548,38 @@ pub extern "C" fn mdict_scan_c(
     mdict_write_lines(out, outsz, &buf);
     files.len().min(c_int::MAX as usize) as c_int
 }
+
+/// C entry for Swift: load a binary resource from the MDD volume(s) associated
+/// with an MDX file. Copies the raw bytes into `out` (binary safe; a NUL byte is
+/// appended when room exists). `outsz` must be at least bytes + 1, otherwise
+/// -1 is returned. Returns the byte count (>= 0), or -1 on error / too-small
+/// buffer.
+#[no_mangle]
+pub extern "C" fn mdict_resource_c(
+    mdx_path: *const c_char,
+    res_name: *const c_char,
+    out: *mut c_char,
+    outsz: c_int,
+) -> c_int {
+    let (Some(path), Some(name)) = (ft_c_str(mdx_path), ft_c_str(res_name)) else {
+        return -1;
+    };
+    if out.is_null() || outsz < 0 {
+        return -1;
+    }
+    let bytes = match mdict::resource(&path, &name) {
+        Ok(b) => b,
+        Err(_) => return -1,
+    };
+    let Some(needed) = bytes.len().checked_add(1) else {
+        return -1;
+    };
+    if needed > outsz as usize {
+        return -1;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out as *mut u8, bytes.len());
+        *out.add(bytes.len()) = 0;
+    }
+    bytes.len().min(c_int::MAX as usize) as c_int
+}

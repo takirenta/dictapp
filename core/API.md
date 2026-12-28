@@ -139,3 +139,27 @@ int mdict_search_c(const char *mdx_path, const char *query, int method,
  */
 int mdict_scan_c(const char *root, char *out, int outsz);
 ```
+
+MDict images in article bodies are preserved as `[[I:<src>]]` markers in the
+plain text returned by `mdict_search_c` (the raw `src` attribute value is kept,
+including query strings). Binary resources live in neighboring `.mdd` volume(s)
+and can be fetched with `mdict_resource_c`:
+
+```c
+/* Load a resource from the MDD volume(s) associated with the MDX file at
+ * `mdx_path`. Tries `res_name` and variants (leading slash/backslash
+ * stripped, slash direction swapped, lowercase) in order.
+ * Copies the raw resource bytes into `out`; the copy is binary safe and a
+ * NUL byte is appended when there is room. `outsz` must be >= bytes + 1.
+ * Returns the byte count (>= 0) on success, or -1 on error or if the buffer
+ * is too small (or `res_name` is not found).
+ */
+int mdict_resource_c(const char *mdx_path, const char *res_name,
+                     char *out, int outsz);
+```
+
+Rust wrapper in `dictcore`:
+
+```rust
+pub fn resource(path: &str, name: &str) -> Result<Vec<u8>, String>;
+```
