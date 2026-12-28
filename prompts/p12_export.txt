@@ -1,0 +1,65 @@
+# Task: export favorites (Markdown / Anki CSV)
+
+Repo (worktree root = cwd): dictapp. ONLY edit `app/Sources/DictApp/DictApp.swift`.
+Do NOT touch core/, Package.swift, CEBP headers, scripts/, README.
+
+## Context
+- SwiftUI macOS 13+ single-file app. Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- `FavoritesStore.shared.items: [Favorite]` where
+  `Favorite { heading: String, dict: String, body: String, added: Date }` (body = plain text, markers stripped; newest first).
+- Left pane has 3 tabs (候補 / ★お気に入り / 履歴). The favorites tab renders: filter TextField,
+  a count line like `お気に入り 12語`, then rows (★, heading, `dict ・ MM/dd`).
+- `showToast(_:)` exists. `DS.*` tokens and `DSPalette` (p.text, p.text2, p.accent, p.hairline...) exist.
+
+## Requirements
+
+### 1. Export functions (same file)
+```swift
+enum FavoritesExport {
+    static func markdown(_ items: [Favorite]) -> String
+    static func ankiCSV(_ items: [Favorite]) -> String
+}
+```
+- **markdown**: for each favorite (in list order), emit:
+  ```
+  ## <heading>
+
+  > **<heading>**（<dict>）
+
+  <body with every line prefixed by "> " (empty line → ">")>
+
+  <blank line>
+  ```
+  (i.e. the same Markdown citation shape as the app's citation, under a `##` section title).
+- **ankiCSV**: CSV, 2 columns, `Front,Back`:
+  - Front = `<heading>`
+  - Back = `<body with newlines replaced by <br>> — <dict>` (append `（<dict>）` at end; keep it simple: body + " — " + dict)
+  - Escape per RFC4180: wrap each field in `"`, double inner quotes. Line ending `\n`. No header row.
+  Example: `"民主主義","人民が権力を所有し… — 広辞苑第六版"`
+
+### 2. UI: a 「書き出す」 menu on the favorites tab
+- In the favorites tab header (the row that shows `お気に入り N語`), add a trailing small menu button
+  `書き出す` (caption 11pt, accent text, with a chevron.down icon; use a `Menu` with a Text label —
+  styling freedom here, it's a text link not a primary pill):
+  - 「Markdown を書き出す…」
+  - 「Anki CSV を書き出す…」
+  - Divider
+  - 「クリップボードにコピー（Markdown）」
+- Markdown/CSV items: open `NSSavePanel` (nameFieldStringValue = `語彙-YYYYMMDD.md` / `anki-YYYYMMDD.csv`,
+  allowedContentTypes via UTType: .plainText for md, .commaSeparatedText for csv — import UniformTypeIdentifiers).
+  On OK: write UTF-8 text (Task.detached), toast `書き出しました: <filename>（<N>語）`; on failure toast
+  `書き出せません: <error>`.
+- Clipboard item: copy the Markdown text, toast `Markdown をコピーしました（<N>語）`.
+- Disable items (or the whole menu) when favorites are empty (`items.isEmpty`).
+- Export uses ALL favorites (not the filtered subset).
+
+## Constraints
+- macOS 13 APIs only (`UTType` needs macOS 11+, fine). Single file, no new deps.
+- Don't break favorites/history tabs, note button, citation, keyboard.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: export favorites (Markdown, Anki CSV, clipboard)"`.
+Report: diff stat, build tail, commit hash, deviations.
