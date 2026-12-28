@@ -1,0 +1,87 @@
+# Task: v0.5 UX — word-card model, 収録マップ tabs, keyboard ops, no-hit exits
+
+Repo (worktree root = cwd): dictapp. ONLY edit `app/Sources/DictApp/DictApp.swift`.
+Do NOT touch core/, Package.swift, CEBP headers, scripts/, README.
+
+## Context
+- SwiftUI macOS **13+** app. Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- `DictModel` @MainActor: query, method (0/1/2), searchAll (default false), fullText (false), dicts, selected
+  (book path), hits ([Hit]), status, folder, isIndexing; search() handles single/all/full-text with
+  generation counters; scheduleSearch() 250ms debounce; buildFullTextIndex(); history store.
+- `Hit: Identifiable, Sendable { id: UUID, heading: String, segments: [Segment], dictTitle: String }`
+  `Segment = .text(String) | .image(Data)`
+- ContentView (Reader First layout): toolbar (searchField, method picker, chip toggles 全辞書/全文,
+  全文索引を作成 button, history menu, dict chooser popover), left results pane 300px
+  (status header + HitRowView rows), right reader pane (kicker/heading/body/actions),
+  `@State selectedHitID: UUID?`, helpers `currentHit`, `hitKey(_:)`, renderedText, toast.
+- Settings scene: fontSize(12–24, default 15), appearance, paper; `DS` type scale: caption 11, body 13,
+  read 15, title 22, large 28.
+- Verified: kana search works for all books (eb_search_word matches readings).
+- all-dict search takes ~0.2–0.4s over 154 books (already off-main).
+
+## Requirements (v0.5)
+
+### 1. Word-card model (candidate = heading, dictionaries = tabs)
+Derive a model (computed from `model.hits`, e.g. in ContentView or a small struct):
+```
+struct Candidate: Identifiable { let heading: String; let hits: [Hit] }   // hits grouped by exact heading
+```
+- Sort candidates: exact match to the trimmed query first, then the rest by heading (stable).
+- Left list shows **candidates** (one row per unique heading): heading 13 semibold + trailing badge
+  `N冊` when hits.count > 1, and a 1-line snippet (first hit body prefix).
+- Selecting a candidate sets `selectedHeading`; the reader shows **that candidate's hits as dictionary
+  tabs**: a horizontal row of chips (dictionary titles) above the kicker; the selected dictionary's hit
+  is rendered with the existing reader layout (kicker → heading → body → actions). Keep the old
+  "flat hit list" only when there is a single candidate? No — always use the candidate list.
+- State: `@State selectedHeading: String?`, `@State selectedDict: String?` (dictTitle of the shown hit).
+  After each search: keep the previous selection if the heading still exists, else auto-select the
+  first candidate and its first hit.
+- Chips: height 26, radius 999, caption 11pt; selected = accent-soft fill + accent text; hover rowHover.
+  If more than 6 dictionaries, chips scroll horizontally.
+
+### 2. Default scope = all dictionaries
+Change `searchAll` default to `true`. Keep the 全辞書 chip toggle working (it still disables while 全文 on).
+
+### 3. Keyboard (no new files; local NSEvent monitor via NSViewRepresentable or equivalent, macOS 13 safe)
+Install a key-down monitor in ContentView (remember to remove it on disappear):
+- `↑`/`↓`: previous/next candidate (also scrolls it into view; use ScrollViewReader)
+- `←`/`→`: previous/next dictionary chip of the current candidate
+- `⌘1`…`⌘9`: select the n-th dictionary chip of the current candidate
+- `⌘⇧C`: quote-copy the shown hit (same behaviour as the 引用をコピー button)
+- `⌘⇧N`: add the shown hit to 単語ノート (same as the button)
+- `⌘C`: copy body only — ONLY when no text field has focus (`NSApp.keyWindow?.firstResponder is NSTextView`
+  check); otherwise let the default copy happen
+- Return `nil` to consume the handled events; do not swallow unhandled keys.
+Add a tiny hint line in the status header: `↑↓ 候補 ・ ←→ 辞書 ・ ⌘⇧C 引用`.
+
+### 4. No-hit exits (when `hits.isEmpty && trimmed query non-empty`)
+Show a centered panel in the reader pane instead of just 「該当なし」:
+- Title: 「見つかりません」
+- Button 「前方一致で探す」 (hidden when method == 0): sets `model.method = 0`
+- Button 「全文検索で探す」: if the selected dictionary's full-text index exists (reuse the existing
+  index-URL helper) → sets `model.fullText = true`; otherwise shows a second button
+  「全文索引を作成して探す」 that calls `model.buildFullTextIndex()` (the existing flow switches to
+  full-text search when done — verify), disabled while isIndexing.
+- 「もしかして: x, y, z」 suggestions: run a prefix search with the query's first 2 characters
+  (fall back to 1 char) using the existing `DictModel.searchAllBooks(dicts:query:method:)` with method 0
+  on a detached task (limit the result to 200), collect unique headings whose Levenshtein distance to the
+  query is 1–2 (and != query), show up to 5 as clickable secondary buttons (click = set query, search).
+  Guard against running this while the query is 1 character.
+
+### 5. Density / typography
+- `DS.large` 28 → 20 (reader heading).
+- Default `fontSize` AppStorage 15 → 13; reader lineSpacing factor: `fontSize * 0.65` normally.
+- Add `@AppStorage("readingMode") var readingMode = false`; when true the reader uses 15pt and
+  `fontSize * 0.85` spacing (a long-read mode). Add a `読書モード` toggle in Settings and a menu command
+  `表示 > 読書モード` with shortcut ⌘⇧R (Commands is fine for this one).
+
+### 6. Keep everything else working
+Settings scene, history menu, full-text toggle + index button, gaiji inline images, toast,
+citation/copy/note actions, status line.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build    # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: v0.5 word cards, dictionary tabs, keyboard, no-hit exits"`.
+Report: diff stat, build tail, commit hash, and any deviation from this spec.

@@ -109,6 +109,9 @@ final class DictModel: ObservableObject {
 
     private var initialized = false
     private var searchTask: Task<Void, Never>?
+
+    /// libeb is not safe for concurrent use across books; serialize every libeb call.
+    nonisolated static let ebLock = NSLock()
     private var searchGeneration = 0
 
     func scheduleSearch() {
@@ -217,6 +220,8 @@ final class DictModel: ObservableObject {
         }
         guard let path = selected else { hits = []; status = ""; return }
         let title = dicts.first(where: { $0.path == path })?.title ?? ""
+        Self.ebLock.lock()
+        defer { Self.ebLock.unlock() }
         guard let h = book_open(path) else { hits = []; status = "開けません: \(path)"; return }
         defer { book_close(h) }
         guard book_select(h, 0) == 0 else { hits = []; return }
@@ -232,7 +237,7 @@ final class DictModel: ObservableObject {
                 tb.withUnsafeMutableBufferPointer { p in
                     _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
                 }
-                let heading = String(cString: hb)
+                let heading = Self.stripGaijiMarkers(String(cString: hb))
                 let body = Self.stripLeadingHeading(String(cString: tb), heading: heading)
                 out.append(Hit(heading: heading,
                                segments: Self.segments(from: body, book: h),
@@ -305,6 +310,8 @@ final class DictModel: ObservableObject {
     }
 
     nonisolated static func buildFullTextIndexSync(bookPath: String, dbPath: String) -> FullTextBuildResult {
+        ebLock.lock()
+        defer { ebLock.unlock() }
         var errBuf = [CChar](repeating: 0, count: 4096)
         let n = errBuf.withUnsafeMutableBufferPointer { p in
             ft_build_c(bookPath, dbPath, p.baseAddress, Int32(p.count))
@@ -340,7 +347,7 @@ final class DictModel: ObservableObject {
         for line in text.split(separator: "\n") {
             let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 2 else { continue }
-            let heading = parts[0]
+            let heading = stripGaijiMarkers(parts[0])
             let body = stripLeadingHeading(stripGaijiMarkers(parts[1]), heading: heading)
             out.append(Hit(
                 heading: heading,
@@ -352,6 +359,8 @@ final class DictModel: ObservableObject {
     }
 
     nonisolated static func searchAllBooks(dicts: [DictInfo], query q: String, method: Int32) -> AllSearchResult {
+        ebLock.lock()
+        defer { ebLock.unlock() }
         let maxTotal = 300
         let perBook = 30
         var out: [Hit] = []
@@ -375,7 +384,7 @@ final class DictModel: ObservableObject {
                 tb.withUnsafeMutableBufferPointer { p in
                     _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
                 }
-                let heading = String(cString: hb)
+                let heading = Self.stripGaijiMarkers(String(cString: hb))
                 let body = Self.stripLeadingHeading(String(cString: tb), heading: heading)
                 out.append(Hit(heading: heading,
                                segments: Self.segments(from: body, book: h),
@@ -1059,8 +1068,9 @@ struct ContentView: View {
         var order: [String] = []
         var groups: [String: [Hit]] = [:]
         for hit in model.hits {
-            if groups[hit.heading] == nil { order.append(hit.heading) }
-            groups[hit.heading, default: []].append(hit)
+            let key = normalizedHeading(hit.heading)
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(hit)
         }
         var indexed = order.enumerated().map { index, heading in
             (candidate: Candidate(heading: heading, hits: groups[heading] ?? []), index: index)
@@ -1074,7 +1084,27 @@ struct ContentView: View {
             }
             return lhs.index < rhs.index
         }
-        return indexed.map(\.candidate)
+        return indexed.map { entry in
+            Candidate(heading: entry.candidate.heading,
+                      hits: entry.candidate.hits.sorted { dictRank($0.dictTitle) < dictRank($1.dictTitle) })
+        }
+    }
+
+    /// Collapse dictionary-specific heading shapes (e.g. `みんしゅ‐しゅぎ【民主主義】`) to the headword.
+    private func normalizedHeading(_ h: String) -> String {
+        var s = h
+        if let a = s.firstIndex(of: "【"), let b = s.lastIndex(of: "】"), a < b {
+            s = String(s[s.index(after: a)..<b])
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 0 = the dictionary chosen in the toolbar, then a short preference list, then the rest.
+    private func dictRank(_ title: String) -> Int {
+        if title == currentDictTitle { return 0 }
+        let prefs = ["広辞苑", "大辞林", "大辞泉", "明鏡", "新辞林", "新明解"]
+        for (i, key) in prefs.enumerated() where title.contains(key) { return i + 1 }
+        return prefs.count + 1
     }
 
     private var currentCandidate: Candidate? {
@@ -1616,7 +1646,7 @@ struct ContentView: View {
                     Text("もしかして:")
                         .font(.system(size: DS.caption))
                         .foregroundStyle(p.text3)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: DS.sp8)], alignment: .center, spacing: DS.sp8) {
+                    HStack(spacing: DS.sp8) {
                         ForEach(suggestions, id: \.self) { suggestion in
                             Button {
                                 model.setQueryAndSearch(suggestion)
@@ -1651,6 +1681,8 @@ struct ContentView: View {
             guard trimmed.count >= 2 else { return }
             let dicts = model.dicts
             guard !dicts.isEmpty else { return }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            if Task.isCancelled { return }
             let found = await Task.detached(priority: .userInitiated) {
                 DictModel.suggestions(dicts: dicts, query: trimmed)
             }.value
