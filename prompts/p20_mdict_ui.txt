@@ -1,0 +1,60 @@
+# Task: wire MDict (.mdx) into the app (scan, single search, all-dict search)
+
+Repo (worktree root = cwd): dictapp. Edit ONLY: `app/Sources/DictApp/DictApp.swift`, `app/Sources/CEBP/include/cebp.h`.
+Do NOT touch core/, Package.swift, scripts/, README.
+
+## Context
+- Core now has (C ABI, declared in `core/API.md`, need to add to `cebp.h`):
+  ```c
+  int mdict_search_c(const char *mdx_path, const char *query, int method, int limit, char *out, int outsz);
+      // out = lines "heading\tbody\n", returns hit count or -1. method 0=prefix 1=suffix 2=exact
+  int mdict_scan_c(const char *root, char *out, int outsz);
+      // walks root (depth<=6) for *.mdx, out = "path\ttitle\n" lines, returns count or -1
+  ```
+- Extracted MDX root on this Mac: `~/Dictionaries/mdict_extracted` (11 .mdx files, 1.2GB).
+- Existing app: `DictModel.scan()` calls `scan_books_c(folder, ...)` producing `DictInfo(path,title)`;
+  `search()` handles single-dict (libeb) / all-dict (`searchAllBooks`, libeb loop) / full-text;
+  `reloadSubbooks()` uses `book_open` (libeb) on the selected path.
+- Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build` (app links the
+  prebuilt `core/target/release/libdictcore.a` at an absolute path; after the core changed the static lib
+  at THAT path may be stale — `cp core/target/release/libdictcore.a` is already the same repo path, fine).
+
+## Requirements
+
+### 1. cebp.h
+Add the two prototypes above (same style as the existing ones).
+
+### 2. Scanning
+- In `DictModel.scan()`: after the EPWING scan, also call `mdict_scan_c` with the expanded path
+  `~/Dictionaries/mdict_extracted` (use `NSHomeDirectory()`; skip if the folder does not exist).
+  Append results to `dicts` with the title suffixed `（MDict）` (e.g. `ジーニアス英和辞典［第6版］（MDict）`),
+  sorted together with the EPWING dicts by title (current sort is by title — keep it).
+- `DictInfo` stays `{path,title}`; a dict is MDict iff `path.hasSuffix(".mdx")` (add a helper
+  `var isMDict: Bool { path.hasSuffix(".mdx") }`).
+
+### 3. Single-dictionary search
+- In `search()` single-dict path: if `path.hasSuffix(".mdx")` →
+  - if `fullText` is on: `hits = []`, status `"全文検索は EPWING 辞書のみ対応です"`; return;
+  - call `mdict_search_c(path, q, Int32(method), 30, ...)` with a 4MB buffer; parse `heading\tbody` lines
+    into `Hit(heading: heading, segments: [.text(body)], dictTitle: title)`.
+  - status: same format `N 件 / X.XXX 秒 / <title>`（MDict）— append `（MDict）` is already in the title.
+  - NOTE: `mdict_search_c` can take ~1s for huge dicts (大辞林 1M entries) — call it OFF the main thread
+    with a generation counter (same pattern as searchAllBooks) so the UI doesn't freeze.
+
+### 4. All-dictionary search
+- In `searchAllBooks(dicts:query:method:)`: split the loop by `dict.path.hasSuffix(".mdx")`:
+  - EPWING books → existing libeb path (unchanged, keep the ebLock).
+  - MDict → `mdict_search_c(dict.path, q, method, 30, ...)`; same `maxTotal` cap (300), count `booksWithHits`.
+  - `Hit.dictTitle` = that dict's title.
+
+### 5. Subbook + misc
+- `reloadSubbooks()`: if the selected path ends with `.mdx` → `subbookTitles = []`, `subbookIndex = 0` (no libeb open!).
+- The dict chooser popover + toolbar title should already show the title (with （MDict） suffix) — nothing to do.
+- The 全文索引を作成 button: if the selected dict is MDict → do nothing / show toast 「全文索引は EPWING 辞書のみ」.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: MDict dictionaries (scan, single and all-dict search)"`.
+Report: diff stat, build tail, commit hash, deviations.

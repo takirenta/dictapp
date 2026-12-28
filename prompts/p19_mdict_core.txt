@@ -1,0 +1,50 @@
+# Task: MDict (.mdx) search in the Rust core (wodix crate) + C ABI
+
+Repo (worktree root = cwd): dictapp. Edit ONLY: `core/Cargo.toml`, `core/src/lib.rs` (or new `core/src/mdict.rs`),
+`core/src/bin/*.rs`, `core/API.md`. Do NOT touch app/, scripts/, README, or existing libeb code.
+
+## Context
+- Core crate `dictcore`: C shim over libeb + FTS5 full-text (rusqlite). `core/src/lib.rs` has `#[no_mangle]` C exports
+  (e.g. `scan_books_c`, `ft_search_c`) — copy that pattern (CString/CStr, buffer truncation on UTF-8 boundaries).
+- Extracted MDX files exist (11 files, ~1.2GB total), e.g.:
+  `~/Dictionaries/mdict_extracted/Genius6/Genius6/ジーニアス英和辞典［第6版］.mdx`
+  `~/Dictionaries/mdict_extracted/ブリタニカ国際大百科事典/ブリタニカ国際大百科事典.mdx`
+  `~/Dictionaries/mdict_extracted/（三省堂）スーパー大辞林 [第四版]/（三省堂）スーパー大辞林 [第四版]/daijirin2.mdx`
+- Crate `wodix = "0.1.0"` (MIT) is on crates.io: `Mdx::parse(bytes, name)`, `dictionary.reader().entries().len()`,
+  `dictionary.lookup(word)? -> Vec<String>`, `dictionary.prefix(prefix, n)? -> Vec<&str>`,
+  and `Read::text(id)` / `reader.records()`. Check docs.rs if the API differs; if `wodix` fails to build with rustc 1.95,
+  try `readmdict = "0.1"` or `mdictlib` and report which one worked.
+
+## Requirements
+1. Add `wodix = "0.1.0"` to `core/Cargo.toml` (or the fallback crate).
+2. New `core/src/mdict.rs`:
+   - `pub fn html_to_text(html: &str) -> String`: drop `<script>…</script>` and `<style>…</style>`;
+     convert `<br>`, `<br/>`, `</p>`, `</div>`, `</li>`, `</tr>`, `</h1..6>` to newlines;
+     strip all remaining `<...>` tags; decode common entities (`&amp; &lt; &gt; &quot; &#39; &apos; &nbsp;`)
+     and numeric entities (`&#1234;` and `&#x1F600;`); collapse 3+ newlines to 2; trim.
+   - `pub fn search(path: &str, query: &str, method: i32, limit: i32) -> Result<Vec<(String, String)>, String>`:
+     - method 0 (prefix): `dictionary.prefix(query, limit)` → for each headword, `lookup` → first article → html_to_text;
+     - method 2 (exact): `dictionary.lookup(query)`;
+     - method 1 (suffix): linear scan of `reader.entries()` filtering `headword.ends_with(query)` (normalize: NFC lowercase? just case-insensitive via to_lowercase on both), cap at limit;
+     - cap each body to ~1200 chars; return (headword, plain_text) pairs.
+   - `pub fn list_titles(root: &str) -> Vec<String>` helper optional.
+3. C ABI in `core/src/lib.rs`:
+   ```rust
+   #[no_mangle] pub extern "C" fn mdict_search_c(mdx_path: *const c_char, query: *const c_char,
+       method: c_int, limit: c_int, out: *mut c_char, outsz: c_int) -> c_int;   // writes "heading\tbody\n" lines, returns count or -1
+   #[no_mangle] pub extern "C" fn mdict_scan_c(root: *const c_char, out: *mut c_char, outsz: c_int) -> c_int;
+       // walks root (depth <= 6), finds *.mdx, writes "path\ttitle\n" (title = file stem) sorted; returns count or -1
+   ```
+   Body for the C output: replace '\t' and '\n' with space; truncate cleanly on UTF-8 boundaries / line boundaries.
+4. Add `core/src/bin/mdictprobe.rs <mdx_path> <query> [method]`: prints entry count, elapsed, hits≥1 with heading + first 80 chars.
+5. Document the two C prototypes in `core/API.md`.
+
+## Verify (must pass)
+```
+cd core && cargo build --release
+./target/release/mdictprobe "$HOME/Dictionaries/mdict_extracted/Genius6/Genius6/ジーニアス英和辞典［第6版］.mdx" democracy 0
+./target/release/mdictprobe "$HOME/Dictionaries/mdict_extracted/（三省堂）スーパー大辞林 [第四版]/（三省堂）スーパー大辞林 [第四版]/daijirin2.mdx" 民主主義 0
+```
+(adjust paths to the real names; both must return ≥1 hit). Report:
+crate used, build time, entry counts, hit output, commit hash.
+Commit: `git add -A && git commit -m "core: MDict (.mdx) search via wodix + C ABI"`.

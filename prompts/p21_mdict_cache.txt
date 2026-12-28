@@ -1,0 +1,35 @@
+# Task: cache opened MDX dictionaries in-process (fix 3.2s all-dict latency)
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `core/src/mdict.rs`, `core/src/bin/mdictprobe.rs`, `core/API.md` (note only).
+Do NOT touch app/, Cargo.toml, scripts/, README, libeb code.
+
+## Context
+- `core/src/mdict.rs` currently does `Mdx::parse(std::fs::read(path), ...)` on every `search()` call →
+  all-dict search with 11 MDicts takes ~3.2s (parsing 大辞林 1.08M entries each time).
+- wodix has `pub unsafe fn open(path: &Path) -> Result<Mdx>` (mmap + `.mdict.idx` sidecar cache written next to the file)
+  and `Mdx::parse(bytes, fallback)`.
+- Types: `Mdx<Reader<Mmap>, Index>` for `open`; `Mdx<Reader<Vec<u8>>, Index>` for `parse`.
+
+## Requirements
+1. Add a process-wide cache in `core/src/mdict.rs`:
+   ```rust
+   static CACHE: OnceLock<Mutex<HashMap<String, Arc<Mdx<Reader<Mmap>, Index>>>>> = OnceLock::new();
+   fn opened(path: &str) -> Result<Arc<Mdx<Reader<Mmap>, Index>>, String>
+   ```
+   - `opened(path)`: lock, return cloned Arc if present; else `unsafe { Mdx::open(Path::new(path)) }` and insert.
+     If `open` fails (e.g. read-only dir where the .idx cache cannot be written), fall back to
+     `Mdx::parse(std::fs::read(path)?, "")` — if the two types can't be unified, keep a second cache
+     `HashMap<String, Arc<Mdx<Reader<Vec<u8>>, Index>>>` and an enum wrapper.
+   - `search()` should use the cached instance (no re-parse).
+2. `mdictprobe`: run the same prefix query twice and print both timings (cold / warm), entry counts.
+3. `cargo build --release` and verify:
+   ```
+   ./core/target/release/mdictprobe "<daijirin2.mdx path>" 民主主義 0   # prints cold ~1s, warm should be << cold (ms)
+   ./core/target/release/mdictprobe "<Genius6 mdx path>" democracy 0
+   ```
+   (daijirin path: `~/Dictionaries/mdict_extracted/（三省堂）スーパー大辞林 [第四版]/（三省堂）スーパー大辞林 [第四版]/daijirin2.mdx`)
+   Report both timings.
+
+Also note in `core/API.md` that mdict_search_c keeps opened dictionaries cached in-process.
+Commit: `git add -A && git commit -m "core: cache opened MDict dictionaries in-process"`.
+Report: timings, diff stat, commit hash, deviations.
