@@ -2,21 +2,27 @@ import SwiftUI
 import AppKit
 import CEBP
 
-enum Segment {
+enum Segment: Sendable {
     case text(String)
-    case image(NSImage)
+    case image(Data)
 }
 
-struct Hit: Identifiable {
+struct Hit: Identifiable, Sendable {
     let id = UUID()
     let heading: String
     let segments: [Segment]
+    let dictTitle: String
 }
 
-struct DictInfo: Identifiable, Hashable {
+struct DictInfo: Identifiable, Hashable, Sendable {
     let id = UUID()
     let path: String
     let title: String
+}
+
+struct AllSearchResult: Sendable {
+    let hits: [Hit]
+    let booksWithHits: Int
 }
 
 @MainActor
@@ -27,6 +33,9 @@ final class DictModel: ObservableObject {
     @Published var method = 0 {
         didSet { scheduleSearch() }
     }
+    @Published var searchAll = false {
+        didSet { scheduleSearch() }
+    }
     @Published var dicts: [DictInfo] = []
     @Published var selected: String? = nil
     @Published var hits: [Hit] = []
@@ -35,6 +44,7 @@ final class DictModel: ObservableObject {
 
     private var initialized = false
     private var searchTask: Task<Void, Never>?
+    private var searchGeneration = 0
 
     func scheduleSearch() {
         searchTask?.cancel()
@@ -87,9 +97,27 @@ final class DictModel: ObservableObject {
 
     func search() {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty, let path = selected else { hits = []; status = ""; return }
-        let title = dicts.first(where: { $0.path == path })?.title ?? ""
+        searchGeneration &+= 1
+        let gen = searchGeneration
+        guard !q.isEmpty else { hits = []; status = ""; return }
         let t0 = Date()
+        if searchAll {
+            let list = dicts
+            guard !list.isEmpty else { hits = []; status = ""; return }
+            let meth = Int32(method)
+            let work = Task.detached(priority: .userInitiated) {
+                Self.searchAllBooks(dicts: list, query: q, method: meth)
+            }
+            Task { @MainActor [weak self] in
+                let result = await work.value
+                guard let self, self.searchGeneration == gen else { return }
+                self.hits = result.hits
+                self.status = "\(result.hits.count) 件 / \(result.booksWithHits) 冊 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒"
+            }
+            return
+        }
+        guard let path = selected else { hits = []; status = ""; return }
+        let title = dicts.first(where: { $0.path == path })?.title ?? ""
         guard let h = book_open(path) else { hits = []; status = "開けません: \(path)"; return }
         defer { book_close(h) }
         guard book_select(h, 0) == 0 else { hits = []; return }
@@ -106,11 +134,46 @@ final class DictModel: ObservableObject {
                     _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
                 }
                 out.append(Hit(heading: String(cString: hb),
-                               segments: Self.segments(from: String(cString: tb), book: h)))
+                               segments: Self.segments(from: String(cString: tb), book: h),
+                               dictTitle: title))
             }
         }
         hits = out
         status = "\(out.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)"
+    }
+
+    nonisolated static func searchAllBooks(dicts: [DictInfo], query q: String, method: Int32) -> AllSearchResult {
+        let maxTotal = 300
+        let perBook = 30
+        var out: [Hit] = []
+        var booksWithHits = 0
+        for d in dicts {
+            if out.count >= maxTotal { break }
+            guard let h = book_open(d.path) else { continue }
+            defer { book_close(h) }
+            guard book_select(h, 0) == 0 else { continue }
+            let limit = min(perBook, maxTotal - out.count)
+            let n = book_search(h, method, q, Int32(limit))
+            guard n > 0 else { continue }
+            var added = 0
+            for i in 0..<Int(n) {
+                if out.count >= maxTotal { break }
+                var hb = [CChar](repeating: 0, count: 2048)
+                hb.withUnsafeMutableBufferPointer { p in
+                    _ = book_hit_heading(h, Int32(i), p.baseAddress, Int32(p.count))
+                }
+                var tb = [CChar](repeating: 0, count: 65536)
+                tb.withUnsafeMutableBufferPointer { p in
+                    _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
+                }
+                out.append(Hit(heading: String(cString: hb),
+                               segments: Self.segments(from: String(cString: tb), book: h),
+                               dictTitle: d.title))
+                added += 1
+            }
+            if added > 0 { booksWithHits += 1 }
+        }
+        return AllSearchResult(hits: out, booksWithHits: booksWithHits)
     }
 
     /// Split libeb text into plain text and gaiji images (markers: [[G:<wide>:<code>]]).
@@ -129,9 +192,8 @@ final class DictModel: ObservableObject {
                 let n = buf.withUnsafeMutableBufferPointer { p in
                     gaiji_png(book, wide, code, p.baseAddress, Int32(p.count))
                 }
-                if n > 0, let img = NSImage(data: Data(bytes: buf, count: Int(n))) {
-                    img.size = NSSize(width: 14, height: 14)
-                    out.append(.image(img))
+                if n > 0 {
+                    out.append(.image(Data(bytes: buf, count: Int(n))))
                 }
             }
             rest = rest[end.upperBound...]
@@ -159,8 +221,11 @@ private func renderedText(_ segments: [Segment]) -> Text {
         switch s {
         case .text(let str):
             t = t + Text(str)
-        case .image(let img):
-            t = t + Text(Image(nsImage: img))
+        case .image(let data):
+            if let img = NSImage(data: data) {
+                img.size = NSSize(width: 14, height: 14)
+                t = t + Text(Image(nsImage: img))
+            }
         }
     }
     return t
@@ -176,6 +241,28 @@ struct ContentView: View {
         return model.dicts.filter {
             $0.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive], locale: .current) != nil
         }
+    }
+
+    private var groupedHits: [(title: String, hits: [Hit])] {
+        var order: [String] = []
+        var map: [String: [Hit]] = [:]
+        for hit in model.hits {
+            if map[hit.dictTitle] == nil { order.append(hit.dictTitle) }
+            map[hit.dictTitle, default: []].append(hit)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
+
+    @ViewBuilder
+    private func hitRow(_ hit: Hit) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(hit.heading).font(.headline)
+            renderedText(hit.segments)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        Divider()
     }
 
     var body: some View {
@@ -211,6 +298,8 @@ struct ContentView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .frame(width: 210)
+                    Toggle("全辞書", isOn: $model.searchAll)
+                        .toggleStyle(.checkbox)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -227,15 +316,20 @@ struct ContentView: View {
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 16) {
-                            ForEach(model.hits) { hit in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(hit.heading).font(.headline)
-                                    renderedText(hit.segments)
-                                        .textSelection(.enabled)
-                                        .fixedSize(horizontal: false, vertical: true)
+                            if model.searchAll {
+                                ForEach(groupedHits, id: \.title) { group in
+                                    Text(group.title)
+                                        .font(.caption)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(.secondary)
+                                    ForEach(group.hits) { hit in
+                                        hitRow(hit)
+                                    }
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                Divider()
+                            } else {
+                                ForEach(model.hits) { hit in
+                                    hitRow(hit)
+                                }
                             }
                         }
                     }
