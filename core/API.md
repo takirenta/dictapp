@@ -117,6 +117,10 @@ Backed by the `wodix` crate (`core/src/mdict.rs`). Search methods:
 `2` = exact lookup. Bodies are converted from HTML to plain text and capped at
 ~1200 characters.
 
+`mdict_search_c` keeps opened dictionaries cached in-process (memory-mapped via
+`wodix::Mdx::open` when possible, with a parsed-bytes fallback), so repeated
+searches for the same `mdx_path` do not re-parse or re-index the file.
+
 ```c
 /* Search the MDX file at `mdx_path` for `query` using `method` (0 prefix,
  * 1 suffix, 2 exact), returning at most `limit` hits.

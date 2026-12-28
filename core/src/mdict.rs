@@ -1,10 +1,12 @@
 //! MDict (`.mdx`) search helpers built on `wodix`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use wodix::{Mdx, Read, Reader};
+use wodix::{Index, Lookup, Mdx, Read, Reader};
 
-pub type MdxDictionary = Mdx<Reader<Vec<u8>>>;
+pub type MdxDictionary = Mdx<Reader<Vec<u8>>, Index>;
 
 /// Remove `<script ...>...</script>` and `<style ...>...</style>` blocks,
 /// matching tag names case-insensitively.
@@ -209,6 +211,88 @@ fn cap_chars(s: String, max_chars: usize) -> String {
     }
 }
 
+// `Mdx` defaults to `Mdx<Reader<Mmap>, Index>`.
+static CACHE: OnceLock<Mutex<HashMap<String, Arc<Mdx>>>> = OnceLock::new();
+static PARSED_CACHE: OnceLock<Mutex<HashMap<String, Arc<MdxDictionary>>>> = OnceLock::new();
+
+/// An opened MDX dictionary, either memory-mapped or parsed into owned bytes.
+pub enum OpenedDictionary {
+    Mapped(Arc<Mdx>),
+    Parsed(Arc<MdxDictionary>),
+}
+
+impl OpenedDictionary {
+    pub fn entries_len(&self) -> usize {
+        match self {
+            Self::Mapped(d) => d.reader().entries().len(),
+            Self::Parsed(d) => d.reader().entries().len(),
+        }
+    }
+
+    fn search(
+        &self,
+        query: &str,
+        method: i32,
+        limit: i32,
+    ) -> Result<Vec<(String, String)>, String> {
+        match self {
+            Self::Mapped(d) => search_in(d.as_ref(), query, method, limit),
+            Self::Parsed(d) => search_in(d.as_ref(), query, method, limit),
+        }
+    }
+}
+
+fn opened(path: &str) -> Result<OpenedDictionary, String> {
+    {
+        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let guard = cache
+            .lock()
+            .map_err(|_| "mdict cache lock poisoned".to_string())?;
+        if let Some(d) = guard.get(path) {
+            return Ok(OpenedDictionary::Mapped(Arc::clone(d)));
+        }
+    }
+    {
+        let cache = PARSED_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let guard = cache
+            .lock()
+            .map_err(|_| "mdict cache lock poisoned".to_string())?;
+        if let Some(d) = guard.get(path) {
+            return Ok(OpenedDictionary::Parsed(Arc::clone(d)));
+        }
+    }
+
+    match unsafe { Mdx::open(Path::new(path)) } {
+        Ok(dictionary) => {
+            let dictionary = Arc::new(dictionary);
+            let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+            let mut guard = cache
+                .lock()
+                .map_err(|_| "mdict cache lock poisoned".to_string())?;
+            let entry = guard
+                .entry(path.to_string())
+                .or_insert_with(|| Arc::clone(&dictionary));
+            Ok(OpenedDictionary::Mapped(Arc::clone(entry)))
+        }
+        Err(open_err) => {
+            let bytes = std::fs::read(path).map_err(|e| {
+                format!("open {path}: {open_err}; read {path}: {e}")
+            })?;
+            let dictionary = Mdx::parse(bytes, "")
+                .map_err(|e| format!("open {path}: {open_err}; parse {path}: {e}"))?;
+            let dictionary = Arc::new(dictionary);
+            let cache = PARSED_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+            let mut guard = cache
+                .lock()
+                .map_err(|_| "mdict cache lock poisoned".to_string())?;
+            let entry = guard
+                .entry(path.to_string())
+                .or_insert_with(|| Arc::clone(&dictionary));
+            Ok(OpenedDictionary::Parsed(Arc::clone(entry)))
+        }
+    }
+}
+
 /// Parse an MDX file into a searchable dictionary.
 pub fn open_dictionary(path: &str) -> Result<MdxDictionary, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
@@ -223,8 +307,8 @@ pub fn open_dictionary(path: &str) -> Result<MdxDictionary, String> {
 ///
 /// `method`: 0 = prefix, 1 = suffix (case-insensitive linear scan), 2 = exact.
 /// Returns `(headword, plain_text)` pairs with each body capped at ~1200 chars.
-pub fn search_in(
-    dictionary: &MdxDictionary,
+pub fn search_in<R: Read, I: Lookup>(
+    dictionary: &Mdx<R, I>,
     query: &str,
     method: i32,
     limit: i32,
@@ -286,8 +370,13 @@ pub fn search(
     method: i32,
     limit: i32,
 ) -> Result<Vec<(String, String)>, String> {
-    let dictionary = open_dictionary(path)?;
-    search_in(&dictionary, query, method, limit)
+    let dictionary = opened(path)?;
+    dictionary.search(query, method, limit)
+}
+
+/// Number of entries in a cached-opened MDX dictionary.
+pub fn cached_entry_count(path: &str) -> Result<usize, String> {
+    Ok(opened(path)?.entries_len())
 }
 
 fn walk_mdx(dir: &Path, depth: usize, out: &mut Vec<(String, String)>) {
