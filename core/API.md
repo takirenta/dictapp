@@ -41,3 +41,38 @@ impl Book {
     pub fn gaiji_png(&self, wide: bool, code: u32) -> Result<Vec<u8>, String>;
 }
 ```
+
+
+## Full-text entry enumeration and search
+
+New C shim prototype (`core/csrc/shim.c`):
+
+```c
+typedef int (*eb_entry_cb)(void *ctx, const char *heading, const char *text);
+
+/* Enumerate every unique entry in the selected subbook using libeb's
+ * all-search APIs (kana + asis + alphabet), deduplicating text positions.
+ * `heading` and `text` are UTF-8 (EUC-JP converted; gaiji appear as
+ * [[G:wide:code]] markers). Returns the number of entries delivered,
+ * 0 if the book has no all-search support, or <0 on error.
+ * Stops early if the callback returns non-zero.
+ */
+int book_foreach_entry(void *vh, eb_entry_cb cb, void *ctx);
+```
+
+Rust API in `dictcore` (`core/src/lib.rs`):
+
+```rust
+/// Build a new SQLite FTS5 (trigram tokenizer) index for the book's selected
+/// subbook 0 at `db_path`, overwriting any existing database file.
+/// Schema: `entries` FTS5(heading, body) and `meta(book, title)`.
+/// Returns the number of indexed entries, or an error string.
+pub fn ft_build(book_path: &str, db_path: &str) -> Result<usize, String>;
+
+/// Query an index built by `ft_build`. Returns (heading, body) pairs.
+/// Queries with >= 3 characters use FTS5 MATCH (the query is quoted as a
+/// phrase with inner `"` doubled) ordered by rank; shorter queries use
+/// `body LIKE '%' || ? || '%'`. `limit` caps the number of results.
+pub fn ft_search(db_path: &str, query: &str, limit: i32)
+    -> Result<Vec<(String, String)>, String>;
+```
