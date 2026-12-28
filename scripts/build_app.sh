@@ -7,7 +7,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 
 APP_NAME="DictApp"
-VERSION="0.4.0"
+VERSION="0.5.0"
 BUILD_NUMBER="1"
 BUNDLE_ID="local.hermes.dictapp"
 APP_BUNDLE="${ROOT_DIR}/build/${APP_NAME}.app"
