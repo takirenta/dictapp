@@ -8,6 +8,28 @@ enum CandidateSort: String {
     case kana
 }
 
+/// Thread-safe progress/result box shared between the detached index builder and the main actor.
+final class FTBatchProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _cancelled = false
+    private var _done = 0
+    private var _current = ""
+    private var _finished = false
+    private var _built = 0
+    private var _failures: [String] = []
+    private var _stopped = false
+    func cancel() { lock.lock(); _cancelled = true; lock.unlock() }
+    var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return _cancelled }
+    func set(done: Int, current: String) { lock.lock(); _done = done; _current = current; lock.unlock() }
+    func finish(built: Int, failures: [String], stopped: Bool) {
+        lock.lock(); _built = built; _failures = failures; _stopped = stopped; _finished = true; lock.unlock()
+    }
+    var snapshot: (done: Int, current: String, finished: Bool, built: Int, failures: [String], stopped: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        return (_done, _current, _finished, _built, _failures, _stopped)
+    }
+}
+
 @MainActor
 final class DictModel: ObservableObject {
     static let shared = DictModel()
@@ -42,6 +64,7 @@ final class DictModel: ObservableObject {
     @Published var ftBatchTotal = 0
     @Published var ftBatchCurrent = ""
     @Published var ftBatchSummary = ""
+    private var ftBatchProgress: FTBatchProgress?
     @Published var folder = NSHomeDirectory() + "/Dictionaries/epwing"
 
     private var initialized = false
@@ -368,47 +391,54 @@ final class DictModel: ObservableObject {
         }
         ftBatchActive = true
         status = "全文索引を作成中…"
-        let work = Task.detached(priority: .userInitiated) { [weak self] () -> (built: Int, failures: [String], cancelled: Bool) in
+        let progress = FTBatchProgress()
+        ftBatchProgress = progress
+        let jobs = pending
+        Task.detached(priority: .userInitiated) {
             var built = 0
             var failures: [String] = []
-            var cancelled = false
-            for (i, item) in pending.enumerated() {
-                let stillActive = await MainActor.run { self?.ftBatchActive ?? false }
-                if !stillActive {
-                    cancelled = true
-                    break
-                }
-                await MainActor.run { self?.ftBatchCurrent = item.title }
-                let result = Self.buildFullTextIndexSync(bookPath: item.path, dbPath: item.dbPath)
-                switch result {
+            var stopped = false
+            for (i, item) in jobs.enumerated() {
+                if progress.cancelled { stopped = true; break }
+                progress.set(done: i, current: item.title)
+                switch Self.buildFullTextIndexSync(bookPath: item.path, dbPath: item.dbPath) {
                 case .success:
                     built += 1
                 case .failure(let message):
                     failures.append("\(item.title): \(message)")
                 }
-                await MainActor.run { self?.ftBatchDone = i + 1 }
+                progress.set(done: i + 1, current: item.title)
             }
-            return (built, failures, cancelled)
+            progress.finish(built: built, failures: failures, stopped: stopped)
         }
         Task { @MainActor [weak self] in
-            let result = await work.value
+            while true {
+                let snap = progress.snapshot
+                self?.ftBatchDone = snap.done
+                self?.ftBatchCurrent = snap.current
+                if snap.finished { break }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            let snap = progress.snapshot
             guard let self else { return }
             self.ftBatchActive = false
             self.ftBatchCurrent = ""
-            if result.cancelled {
-                self.status = "全文索引を作成: \(result.built) 件（中止）"
-                self.ftBatchSummary = "\(result.built) 件作成（中止）"
-            } else if result.failures.isEmpty {
-                self.status = "全文索引を作成: \(result.built) 件"
-                self.ftBatchSummary = "\(result.built) 件作成"
+            self.ftBatchProgress = nil
+            if snap.stopped {
+                self.status = "全文索引を作成: \(snap.built) 件（中止）"
+                self.ftBatchSummary = "\(snap.built) 件作成（中止）"
+            } else if snap.failures.isEmpty {
+                self.status = "全文索引を作成: \(snap.built) 件"
+                self.ftBatchSummary = "\(snap.built) 件作成"
             } else {
-                self.status = "全文索引を作成: \(result.built) 件（失敗 \(result.failures.count) 件）"
-                self.ftBatchSummary = "\(result.built) 件作成（失敗 \(result.failures.count) 件）"
+                self.status = "全文索引を作成: \(snap.built) 件（失敗 \(snap.failures.count) 件）"
+                self.ftBatchSummary = "\(snap.built) 件作成（失敗 \(snap.failures.count) 件）"
             }
         }
     }
 
     func cancelFullTextBatch() {
+        ftBatchProgress?.cancel()
         ftBatchActive = false
     }
 

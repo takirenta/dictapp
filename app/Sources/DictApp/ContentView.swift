@@ -575,8 +575,8 @@ struct ContentView: View {
                         .foregroundStyle(p.text3)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                    Spacer(minLength: DS.sp8)
                     sortMenu(p)
-                    Spacer(minLength: 0)
                 }
                 Text("↑↓ 候補 ・ ←→ 辞書 ・ ⌘C コピー ・ ⌘D お気に入り")
                     .font(.system(size: 10))
