@@ -4,7 +4,7 @@ EPWING 辞書ビューアの新しい macOS アプリです。UI は SwiftUI、E
 
 ## 現状の機能
 
-- 辞書フォルダの走査: 起動時に既定の `~/Dictionaries/epwing` 配下を走査し、EPWING 辞書を一覧表示します。手元の環境では 154 冊を読み込めました。ツールバーの「フォルダを追加」から別のフォルダも選択できます。
+- 辞書フォルダの走査: 起動時に既定の `~/Dictionaries/epwing` 配下を走査し、EPWING 辞書を一覧表示します。ツールバーの「フォルダを追加」から別のフォルダも選択できます。
 - 検索: UI からは前方一致／後方一致／完全一致を選んで検索できます（`eb_search_word` / `eb_search_endword` / `eb_search_exactword`）。入力後 0.25 秒で自動検索します。
 - 検索結果表示: 見出しと本文を表示し、本文はテキスト選択可能です。外字はビットマップを画像として本文中にインライン表示します。
 - 辞書の絞り込み: サイドバー上部の欄で辞書名を絞り込めます。
@@ -55,6 +55,17 @@ bash scripts/make_dmg.sh
 辞書は既定で `~/Dictionaries/epwing` に置きます。EPWING 形式の辞書フォルダ（`CATALOGS` または `catalog` を含むフォルダ）を配置してください。
 
 辞書データはリポジトリにもアプリバンドルにも同梱していません。
+
+## クレジット
+
+本アプリは次のオープンソースソフトウェア（BSD-3-Clause）を使用しています。
+
+- EB Library（libeb）— Copyright (c) Motoyuki Kasahara。EPWING 処理の基盤（静的リンク）
+- コトノコ（Kotonoko）— Copyright 1998-2012 Atsushi Tagami。libeb の macOS/arm64 向けビルド修正を利用
+
+## 謝辞
+
+EPWING 辞書ビューアの事実上の標準を作った EBMac / EBWin / EBPocket（EB シリーズ）の作者、石田裕久（Hirohisa Ishida）氏に敬意を表します。本アプリは氏のコードを使用していませんが、その存在がこの分野の基準になっています。
 
 ## ライセンス
 
