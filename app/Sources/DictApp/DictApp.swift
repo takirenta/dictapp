@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 import CEBP
 
 enum Segment: Sendable {
@@ -308,6 +309,34 @@ struct Favorite: Codable, Identifiable, Equatable {
     let dict: String
     let body: String
     let added: Date
+}
+
+enum FavoritesExport {
+    static func markdown(_ items: [Favorite]) -> String {
+        items.map { fav in
+            let quoted = fav.body
+                .split(separator: "\n", omittingEmptySubsequences: false)
+                .map { $0.isEmpty ? ">" : "> \($0)" }
+                .joined(separator: "\n")
+            return "## \(fav.heading)\n\n> **\(fav.heading)**（\(fav.dict)）\n\n\(quoted)\n\n"
+        }.joined()
+    }
+
+    static func ankiCSV(_ items: [Favorite]) -> String {
+        items.map { fav in
+            let normalized = fav.body
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+            let body = normalized.replacingOccurrences(of: "\n", with: "<br>")
+            let front = csvField(fav.heading)
+            let back = csvField(body + " — " + fav.dict)
+            return "\(front),\(back)"
+        }.joined(separator: "\n")
+    }
+
+    private static func csvField(_ value: String) -> String {
+        "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
 }
 
 @MainActor
@@ -1471,6 +1500,11 @@ enum LeftTab {
     case history
 }
 
+private enum FavoritesExportKind {
+    case markdown
+    case csv
+}
+
 struct ContentView: View {
     @StateObject private var model = DictModel()
     @StateObject private var history = SearchHistoryStore.shared
@@ -1729,6 +1763,46 @@ struct ContentView: View {
         showToast("引用をコピーしました")
     }
 
+
+    private func exportFavorites(kind: FavoritesExportKind) {
+        let items = favorites.items
+        guard !items.isEmpty else { return }
+        let isCSV = kind == .csv
+        let stamp = exportDateStamp()
+        let filename = (isCSV ? "anki-" : "語彙-") + stamp + (isCSV ? ".csv" : ".md")
+        let text = isCSV ? FavoritesExport.ankiCSV(items) : FavoritesExport.markdown(items)
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = filename
+        panel.allowedContentTypes = [isCSV ? UTType.commaSeparatedText : UTType.plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let count = items.count
+        let savedName = url.lastPathComponent
+        let work = Task.detached(priority: .userInitiated) {
+            Result { try text.write(to: url, atomically: true, encoding: .utf8) }
+        }
+        Task { @MainActor in
+            switch await work.value {
+            case .success:
+                showToast("書き出しました: \(savedName)（\(count)語）")
+            case .failure(let error):
+                showToast("書き出せません: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func exportDateStamp() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd"
+        return formatter.string(from: Date())
+    }
+
+    private func copyFavoritesMarkdown() {
+        let items = favorites.items
+        guard !items.isEmpty else { return }
+        copyToPasteboard(FavoritesExport.markdown(items))
+        showToast("Markdown をコピーしました（\(items.count)語）")
+    }
 
     private func saveNote(for hit: Hit) {
         let folderPath: String
@@ -2009,15 +2083,41 @@ struct ContentView: View {
             .padding(.top, DS.sp12)
             .padding(.bottom, DS.sp8)
 
-            Text("お気に入り \(favorites.items.count)語")
-                .font(.system(size: DS.caption))
-                .foregroundStyle(p.text2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, DS.sp16)
-                .padding(.bottom, DS.sp8)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(p.hairline).frame(height: 1)
+            HStack(spacing: DS.sp8) {
+                Text("お気に入り \(favorites.items.count)語")
+                    .font(.system(size: DS.caption))
+                    .foregroundStyle(p.text2)
+                Spacer(minLength: 0)
+                Menu {
+                    Button("Markdown を書き出す…") {
+                        exportFavorites(kind: .markdown)
+                    }
+                    Button("Anki CSV を書き出す…") {
+                        exportFavorites(kind: .csv)
+                    }
+                    Divider()
+                    Button("クリップボードにコピー（Markdown）") {
+                        copyFavoritesMarkdown()
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("書き出す")
+                        Image(systemName: "chevron.down")
+                    }
+                    .font(.system(size: DS.caption, weight: .medium))
+                    .foregroundStyle(p.accent)
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(favorites.items.isEmpty)
+                .opacity(favorites.items.isEmpty ? 0.4 : 1)
+            }
+            .padding(.horizontal, DS.sp16)
+            .padding(.bottom, DS.sp8)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(p.hairline).frame(height: 1)
+            }
 
             if filteredFavorites.isEmpty {
                 emptyState(favorites.items.isEmpty ? "お気に入りはありません" : "該当するお気に入りはありません", palette: p)
