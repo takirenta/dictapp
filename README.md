@@ -6,19 +6,19 @@ EPWING 辞書ビューアの新しい macOS アプリです。UI は SwiftUI、E
 
 ライト:
 
-![ライト](docs/screenshots/reader-light.png)
+![ライト](docs/screenshots/v09-light.png)
 
 ダーク:
 
-![ダーク](docs/screenshots/reader-dark.png)
+![ダーク](docs/screenshots/v09-dark.png)
 
 本文の配色「セピア」:
 
-![セピア](docs/screenshots/reader-sepia.png)
+![セピア](docs/screenshots/v09-sepia.png)
 
 呼び出しパレット (`⌃⌥K`):
 
-![呼び出しパレット](docs/screenshots/palette.png)
+![呼び出しパレット](docs/screenshots/v09-palette.png)
 
 ## 現状の機能
 
