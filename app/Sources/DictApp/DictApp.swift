@@ -823,6 +823,10 @@ struct DictApp: App {
         MenuBarExtra("DictApp", systemImage: "character.book.closed") {
             Button("検索パレットを開く　⌃⌥K") {
                 PaletteController.shared.show()
+                if let q = ProcessInfo.processInfo.environment["DICTAPP_SELFTEST_PALETTE_QUERY"] {
+                    PaletteModel.shared.query = q
+                    FileHandle.standardError.write(Data("palette query set: \(PaletteModel.shared.query)\n".utf8))
+                }
             }
             Button("DictApp を開く") {
                 NSApp.activate(ignoringOtherApps: true)
@@ -2535,7 +2539,8 @@ enum HotKey {
         )
 
         if ProcessInfo.processInfo.environment["DICTAPP_DEBUG_HOTKEY"] != nil {
-            print("DictApp: RegisterEventHotKey status=\(status) handler=\(handlerStatus) noErr=\(noErr)")
+            let msg = "DictApp: RegisterEventHotKey status=\(status) handler=\(handlerStatus) noErr=\(noErr)\n"
+            FileHandle.standardError.write(Data(msg.utf8))
         }
     }
 }
@@ -2734,6 +2739,13 @@ final class PaletteModel: ObservableObject {
 }
 
 @MainActor
+/// Non-activating panel: can take keyboard input without activating the app (Spotlight-style).
+final class PalettePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+@MainActor
 final class PaletteController {
     static let shared = PaletteController()
     private(set) var panel: NSPanel?
@@ -2741,9 +2753,9 @@ final class PaletteController {
     private init() {}
 
     private func makePanel() -> NSPanel {
-        let panel = NSPanel(
+        let panel = PalettePanel(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 420),
-            styleMask: [.titled, .closable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -2753,7 +2765,7 @@ final class PaletteController {
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.hidesOnDeactivate = true
+        panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.isMovableByWindowBackground = true
         panel.contentView = NSHostingView(rootView: PaletteView(model: PaletteModel.shared))

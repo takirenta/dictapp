@@ -1,0 +1,82 @@
+# Task: global hotkey palette (⌃⌥K) + menu bar extra
+
+Repo (worktree root = cwd): dictapp. ONLY edit `app/Sources/DictApp/DictApp.swift`.
+Do NOT touch core/, Package.swift, CEBP headers, scripts/, README.
+
+## Context
+- SwiftUI macOS 13+ single-file app (`@main struct DictApp: App` with one `WindowGroup("DictApp") { ContentView() }`).
+- Reusable pieces (all in this file):
+  - `DictModel.searchAllBooks(dicts: [DictInfo], query: String, method: Int32) -> AllSearchResult` (nonisolated static; handles its own libeb lock; ~0.2-0.4s for 154 books)
+  - `NoteWriter.normalizedHeading(_:)`, `NoteWriter.cleanHeading(_:)`, `NoteWriter.plainBody(for: Hit) -> String`, `NoteWriter.quoteBlock(for: Hit)`
+  - `DictInfo { path, title }`, `Hit { heading, segments, dictTitle }`, `AllSearchResult { hits, booksWithHits }`
+  - C API: `dict_init()`, `scan_books_c(root, out, outsz)` (lines `path\ttitle\n`); `DictModel.scan()` shows the parsing pattern.
+  - `DS.*` tokens, `DSPalette` (DS.palette(scheme:paper:)).
+
+## Requirements
+
+### 1. MenuBarExtra
+- Add `MenuBarExtra("DictApp", systemImage: "character.book.closed") { ... }` scene to the App body with items:
+  - `Button("検索パレットを開く　⌃⌥K") { PaletteController.shared.show() }`
+  - `Button("DictApp を開く") { NSApp.activate(ignoringOtherApps: true) }`
+  - `Divider()`
+  - `Button("終了") { NSApp.terminate(nil) }`
+- Keep the existing WindowGroup untouched.
+
+### 2. Global hotkey (Carbon, no accessibility permission needed)
+- `enum HotKey { static func install() }`: `RegisterEventHotKey(UInt32(kVK_ANSI_K), UInt32(controlKey | optionKey), ...)` with a `EventHotKeyID(signature: 0x44494354 ('DICT'), id: 1)`, and an `InstallEventHandler(GetApplicationEventTarget(), ...)` for `kEventClassKeyboard / kEventHotKeyPressed` that (on main thread) calls `PaletteController.shared.show()` and returns noErr.
+- Call `HotKey.install()` once at app launch (e.g. `.task`/`.onAppear` on the MenuBarExtra content or in `DictApp.init()`).
+- `import Carbon` is allowed (part of macOS SDK).
+
+### 3. PaletteController + NSPanel
+```swift
+@MainActor final class PaletteController {
+    static let shared = PaletteController()
+    func show()
+    func hide()
+}
+```
+- Lazily create an `NSPanel` (560×420, `styleMask: [.titled, .closable, .fullSizeContentView]`,
+  `titleVisibility = .hidden`, `titlebarAppearsTransparent = true`, `level = .floating`,
+  `collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]`, `hidesOnDeactivate = true`,
+  `isReleasedWhenClosed = false`, `isMovableByWindowBackground = true`).
+- contentView = `NSHostingView(rootView: PaletteView(model: PaletteModel.shared))`.
+- `show()`: position at screen center (`NSScreen.main?.visibleFrame`), makeKeyAndOrderFront, `NSApp.activate(ignoringOtherApps: true)`, reset the model's query/selection (fresh palette each time).
+- `hide()`: orderOut.
+
+### 4. PaletteModel (@MainActor ObservableObject, singleton `PaletteModel.shared`)
+- `@Published var query = ""` (didSet → debounce 250 ms → search)
+- `@Published var candidates: [PaletteCandidate]` where
+  `struct PaletteCandidate: Identifiable { var id: String { heading }; let heading: String; let hits: [Hit] }`
+  (grouped by `NoteWriter.normalizedHeading`, exact-match-first sort like the main app).
+- `@Published var selectedCandidate = 0`
+- `@Published var selectedDict = 0`
+- `@Published var searching = false`
+- `dicts`: lazily filled on first search via `dict_init()` + `scan_books_c("~/Dictionaries/epwing")` (same parsing as DictModel.scan; keep in a static var so it's loaded once).
+- search: Task.detached → `DictModel.searchAllBooks(dicts:query:method:0)`; ignore stale results via a generation counter; cap candidates to 30.
+- helper `func currentHit() -> Hit?` (candidate at selectedCandidate, hit at selectedDict if valid else first).
+- helper `func copyCitation()` → builds the Markdown citation for currentHit:
+  `> **<normalizedHeading>**（<dictTitle>）\n>\n> <quoteBlock lines>` (use `NoteWriter.quoteBlock(for:)`),
+  sets `NSPasteboard.general`.
+
+### 5. PaletteView (SwiftUI, 560×420)
+- Top: search TextField (plain, font 15, auto-focused on appear via `@FocusState`), placeholder `辞書を検索`.
+- Below divider: HStack:
+  - left: candidate list (width 190) — rows: heading (13 semibold) + trailing `N冊` caption when hits.count > 1; selected row accent-soft background. Tap sets selection.
+  - right: preview (ScrollView): dict chips row (caption 11 pills, selected accent), then heading 18 bold, then plain body text (13, `NoteWriter.plainBody(for:)` of the current hit, lineSpacing 4, `.textSelection(.enabled)`), truncated visually by scroll.
+- Bottom hint line (caption 10, tertiary): `↑↓ 候補 ・ ←→ 辞書 ・ ⏎ 引用をコピー ・ esc 閉じる`.
+- Keyboard: intercept using an `NSEvent.addLocalMonitorForEvents(matching: .keyDown)` installed in `.onAppear`
+  (remove in `.onDisappear`) — handle keyCode 53 (esc → PaletteController.shared.hide()),
+  36/76 (return/enter → model.copyCitation(); PaletteController.shared.hide()),
+  125/126 (↓/↑ → move candidate), 123/124 (←/→ → move dict). Return nil for handled keys.
+  Do NOT block typing: only intercept the keys above when no modifier is held.
+- Empty query state: show a quiet hint text `語を入力（全辞書を横断）`.
+
+### 6. Keep everything else working
+Main window UI, tabs, favorites, history, note, export, settings, hotkeys of the main window stay as-is.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build    # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: global hotkey palette (⌃⌥K) + menu bar extra"`.
+Report: diff stat, build tail, commit hash, deviations, and whether RegisterEventHotKey returned noErr (add a one-line debug print guarded by env DICTAPP_DEBUG_HOTKEY, optional).
