@@ -15,7 +15,21 @@ added: {{日付}}
 {{引用}}
 """
 
-    static let obsidianPreset = `default`
+    static let obsidianPreset = """
+---
+reading: {{読み}}
+tags: [辞書]
+added: {{日付}}
+---
+
+# {{見出し}}
+
+関連: {{リンク}}
+
+## {{辞書}}
+
+{{引用}}
+"""
 
     static let logseqPreset = """
 - ## {{見出し}}（{{辞書}}）
@@ -25,6 +39,7 @@ added: {{日付}}
     static func expand(_ template: String, hit: Hit) -> String {
         let values: [(String, String)] = [
             ("{{見出し}}", NoteWriter.normalizedHeading(hit.heading)),
+            ("{{リンク}}", "[[\(NoteWriter.normalizedHeading(hit.heading))]]"),
             ("{{読み}}", NoteWriter.reading(for: hit)),
             ("{{辞書}}", hit.dictTitle),
             ("{{本文}}", NoteWriter.plainBody(for: hit)),

@@ -13,6 +13,27 @@ func chooseFolder(startingAt path: String) -> URL? {
     return panel.runModal() == .OK ? panel.url : nil
 }
 
+enum ObsidianVaults {
+    static func detect() -> [(name: String, path: String)] {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        guard let configURL = support?.appendingPathComponent("obsidian/obsidian.json"),
+              let data = try? Data(contentsOf: configURL),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let vaults = root["vaults"] as? [String: Any] else {
+            return []
+        }
+        var found: [(name: String, path: String)] = []
+        for case let info as [String: Any] in vaults.values {
+            guard let path = info["path"] as? String, !path.isEmpty else { continue }
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { continue }
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            found.append((name: name.isEmpty ? path : name, path: path))
+        }
+        return found.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+}
+
 struct SettingsView: View {
     @AppStorage("fontSize") private var fontSize: Double = 13
     @AppStorage("lineHeight") private var lineHeight: Double = 1.65
@@ -26,6 +47,7 @@ struct SettingsView: View {
     @StateObject private var history = SearchHistoryStore.shared
 
     var body: some View {
+        let vaults = ObsidianVaults.detect()
         Form {
             Section("表示") {
                 HStack(spacing: 12) {
@@ -77,6 +99,24 @@ struct SettingsView: View {
                         notesFolder = ""
                     }
                 }
+                if !vaults.isEmpty {
+                    Menu("Obsidian vault から選ぶ") {
+                        ForEach(vaults, id: \.path) { vault in
+                            Button(vault.name) {
+                                notesFolder = vault.path
+                            }
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .font(.system(size: 11))
+                    .fixedSize()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 999, style: .continuous)
+                            .stroke(Color.secondary.opacity(0.35), lineWidth: 0.5)
+                    )
+                }
                 Picker("テンプレートのプリセット", selection: $presetChoice) {
                     Text("標準（このアプリ）").tag("default")
                     Text("Obsidian").tag("obsidian")
@@ -108,7 +148,7 @@ struct SettingsView: View {
                     }
                     Spacer()
                 }
-                Text("プレースホルダ: {{見出し}} {{読み}} {{辞書}} {{本文}} {{引用}} {{日付}}")
+                Text("プレースホルダ: {{見出し}} {{リンク}} {{読み}} {{辞書}} {{本文}} {{引用}} {{日付}}")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
