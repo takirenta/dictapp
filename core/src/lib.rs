@@ -14,6 +14,7 @@ mod ffi {
         pub fn book_search(h: *mut c_void, method: c_int, word: *const c_char, max: c_int) -> c_int;
         pub fn book_hit_heading(h: *mut c_void, i: c_int, out: *mut c_char, outsz: c_int) -> c_int;
         pub fn book_hit_text(h: *mut c_void, i: c_int, out: *mut c_char, outsz: c_int) -> c_int;
+        pub fn gaiji_png(h: *mut c_void, wide: c_int, code: c_int, out: *mut c_char, outsz: c_int) -> c_int;
         pub fn book_close(h: *mut c_void);
     }
 }
@@ -79,6 +80,26 @@ impl Book {
         };
         if rc != 0 { return String::new(); }
         unsafe { CStr::from_ptr(buf.as_ptr() as *const c_char) }.to_string_lossy().to_string()
+    }
+
+    /// Fetch an external character glyph as PNG bytes.
+    /// `wide` selects the wide (1) or narrow (0) font; `code` is the glyph code.
+    pub fn gaiji_png(&self, wide: bool, code: u32) -> Result<Vec<u8>, String> {
+        let mut buf = vec![0u8; 4096];
+        let n = unsafe {
+            ffi::gaiji_png(
+                self.h,
+                if wide { 1 } else { 0 },
+                code as c_int,
+                buf.as_mut_ptr() as *mut c_char,
+                buf.len() as c_int,
+            )
+        };
+        if n < 0 {
+            return Err(format!("gaiji_png failed: {n}"));
+        }
+        buf.truncate(n as usize);
+        Ok(buf)
     }
 
     fn hit_text(&self, i: i32) -> String {

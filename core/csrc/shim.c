@@ -1,5 +1,6 @@
 #include <eb/eb.h>
 #include <eb/text.h>
+#include <eb/font.h>
 #include <eb/error.h>
 #include <iconv.h>
 #include <stdio.h>
@@ -19,8 +20,15 @@ static int library_ready = 0;
 static EB_Error_Code hook_gaiji(EB_Book *book, EB_Appendix *appendix,
                                 void *container, EB_Hook_Code code,
                                 int argc, const unsigned int *argv) {
-    (void)appendix; (void)container; (void)code; (void)argc; (void)argv;
-    return eb_write_text_string(book, "*");  /* EUC-JP safe placeholder */
+    char buff[64];
+    int wide = (code == EB_HOOK_WIDE_FONT) ? 1 : 0;
+    unsigned int ch = (argc > 0 && argv != NULL) ? argv[0] : 0;
+    (void)appendix; (void)container;
+
+    snprintf(buff, sizeof(buff), "[[G:%d:%u]]", wide, ch);
+    eb_write_text_string(book, buff);  /* ASCII marker, EUC-JP safe */
+    /* Never abort text reading because of a glyph hook. */
+    return EB_SUCCESS;
 }
 
 static const EB_Hook gaiji_hooks[] = {
@@ -137,6 +145,58 @@ int book_hit_text(void *vh, int i, char *out, int outsz) {
     if (eb_read_text(&h->book, NULL, &h->hookset, NULL, sizeof(buf), buf, &len) != EB_SUCCESS) return -1;
     convert("EUC-JP", "UTF-8", buf, (size_t)len, out, outsz);
     return 0;
+}
+
+int gaiji_png(void *vh, int wide, int code, char *out, int outsz) {
+    Handle *h = vh;
+    if (!h || !out || outsz <= 0) return -1;
+    if (code < 0) return -1;
+
+    EB_Book *book = &h->book;
+    EB_Font_Code font = EB_FONT_16;
+    if (eb_set_font(book, font) != EB_SUCCESS) {
+        EB_Font_Code list[EB_MAX_FONTS];
+        int count = 0;
+        int i;
+        if (eb_font_list(book, list, &count) != EB_SUCCESS || count <= 0)
+            return -2;
+        font = EB_FONT_INVALID;
+        for (i = 0; i < count; i++) {
+            if (eb_set_font(book, list[i]) == EB_SUCCESS) {
+                font = list[i];
+                break;
+            }
+        }
+        if (font == EB_FONT_INVALID) return -2;
+    }
+
+    int width = 0;
+    EB_Error_Code err;
+    if (wide)
+        err = eb_wide_font_width(book, &width);
+    else
+        err = eb_narrow_font_width(book, &width);
+    if (err != EB_SUCCESS || width <= 0) return -3;
+
+    int height = 0;
+    if (eb_font_height2(font, &height) != EB_SUCCESS || height <= 0)
+        return -4;
+
+    char bitmap[EB_SIZE_WIDE_FONT_48];
+    if (wide)
+        err = eb_wide_font_character_bitmap(book, code, bitmap);
+    else
+        err = eb_narrow_font_character_bitmap(book, code, bitmap);
+    if (err != EB_SUCCESS) return -5;
+
+    char png[2048];
+    size_t png_len = 0;
+    if (eb_bitmap_to_png(bitmap, width, height, png, &png_len) != EB_SUCCESS)
+        return -6;
+    if (png_len == 0 || png_len > (size_t)outsz) return -7;
+
+    memcpy(out, png, png_len);
+    return (int)png_len;
 }
 
 void book_close(void *vh) {
