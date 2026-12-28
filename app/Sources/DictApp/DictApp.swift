@@ -26,6 +26,55 @@ struct AllSearchResult: Sendable {
 }
 
 @MainActor
+final class SearchHistoryStore: ObservableObject {
+    static let shared = SearchHistoryStore()
+
+    @Published private(set) var queries: [String] = []
+
+    private let storageKey = "searchHistory"
+    private let maxCount = 50
+
+    init() {
+        load()
+    }
+
+    func record(_ raw: String) {
+        let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        guard queries.first != q else { return }
+        queries.removeAll { $0 == q }
+        queries.insert(q, at: 0)
+        if queries.count > maxCount {
+            queries.removeLast(queries.count - maxCount)
+        }
+        save()
+    }
+
+    func clear() {
+        guard !queries.isEmpty else { return }
+        queries = []
+        save()
+    }
+
+    private func load() {
+        guard let json = UserDefaults.standard.string(forKey: storageKey),
+              let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([String].self, from: data) else {
+            queries = []
+            return
+        }
+        queries = Array(decoded.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.prefix(maxCount))
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(queries),
+           let json = String(data: data, encoding: .utf8) {
+            UserDefaults.standard.set(json, forKey: storageKey)
+        }
+    }
+}
+
+@MainActor
 final class DictModel: ObservableObject {
     @Published var query = "民主主義" {
         didSet { scheduleSearch() }
@@ -95,11 +144,24 @@ final class DictModel: ObservableObject {
         }
     }
 
+    func searchNow() {
+        searchTask?.cancel()
+        search()
+    }
+
+    func setQueryAndSearch(_ q: String) {
+        searchTask?.cancel()
+        query = q
+        searchTask?.cancel()
+        search()
+    }
+
     func search() {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         searchGeneration &+= 1
         let gen = searchGeneration
         guard !q.isEmpty else { hits = []; status = ""; return }
+        SearchHistoryStore.shared.record(q)
         let t0 = Date()
         if searchAll {
             let list = dicts
@@ -212,6 +274,64 @@ struct DictApp: App {
             ContentView()
         }
         .defaultSize(width: 1000, height: 660)
+
+        Settings {
+            SettingsView()
+        }
+    }
+}
+
+struct SettingsView: View {
+    @AppStorage("fontSize") private var fontSize: Double = 14
+    @AppStorage("appearance") private var appearance = "system"
+    @AppStorage("paper") private var paper = "default"
+    @StateObject private var history = SearchHistoryStore.shared
+
+    var body: some View {
+        Form {
+            Section("表示") {
+                HStack(spacing: 12) {
+                    Text("文字サイズ")
+                    Slider(value: $fontSize, in: 12...24, step: 1)
+                    Text("\(Int(fontSize)) pt")
+                        .monospacedDigit()
+                        .frame(width: 48, alignment: .trailing)
+                }
+                Picker("外観", selection: $appearance) {
+                    Text("システム").tag("system")
+                    Text("ライト").tag("light")
+                    Text("ダーク").tag("dark")
+                }
+                Picker("本文の配色", selection: $paper) {
+                    Text("標準").tag("default")
+                    Text("セピア").tag("sepia")
+                    Text("ダーク").tag("dark")
+                }
+            }
+            Section("検索履歴") {
+                if history.queries.isEmpty {
+                    Text("履歴はありません")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            ForEach(history.queries, id: \.self) { q in
+                                Text(q)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                    .frame(minHeight: 80, maxHeight: 180)
+                }
+                Button("消去") {
+                    history.clear()
+                }
+                .disabled(history.queries.isEmpty)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 440, height: 420)
     }
 }
 
@@ -233,7 +353,52 @@ private func renderedText(_ segments: [Segment]) -> Text {
 
 struct ContentView: View {
     @StateObject private var model = DictModel()
+    @StateObject private var history = SearchHistoryStore.shared
     @State private var filter = ""
+    @AppStorage("fontSize") private var fontSize: Double = 14
+    @AppStorage("appearance") private var appearance = "system"
+    @AppStorage("paper") private var paper = "default"
+
+    private var preferredScheme: ColorScheme? {
+        switch appearance {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
+
+    private var paperBackground: Color {
+        switch paper {
+        case "sepia":
+            return Color(red: 247 / 255, green: 241 / 255, blue: 227 / 255)
+        case "dark":
+            return Color(red: 0.07, green: 0.07, blue: 0.08)
+        default:
+            return Color(nsColor: .windowBackgroundColor)
+        }
+    }
+
+    private var paperText: Color {
+        switch paper {
+        case "sepia":
+            return Color(red: 0.16, green: 0.13, blue: 0.09)
+        case "dark":
+            return Color(red: 0.92, green: 0.92, blue: 0.90)
+        default:
+            return .primary
+        }
+    }
+
+    private var paperMuted: Color {
+        switch paper {
+        case "sepia":
+            return Color(red: 0.42, green: 0.35, blue: 0.24)
+        case "dark":
+            return Color(red: 0.68, green: 0.68, blue: 0.66)
+        default:
+            return Color.primary.opacity(0.65)
+        }
+    }
 
     private var filteredDicts: [DictInfo] {
         let q = filter.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -256,8 +421,12 @@ struct ContentView: View {
     @ViewBuilder
     private func hitRow(_ hit: Hit) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(hit.heading).font(.headline)
+            Text(hit.heading)
+                .font(.system(size: fontSize + 2, weight: .semibold))
+                .foregroundStyle(paperText)
             renderedText(hit.segments)
+                .font(.system(size: fontSize))
+                .foregroundStyle(paperText)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -289,7 +458,7 @@ struct ContentView: View {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("辞書を検索", text: $model.query)
                         .textFieldStyle(.plain)
-                        .onSubmit { model.search() }
+                        .onSubmit { model.searchNow() }
                     Picker("検索方法", selection: $model.method) {
                         Text("前方一致").tag(0)
                         Text("後方一致").tag(1)
@@ -300,28 +469,50 @@ struct ContentView: View {
                     .frame(width: 210)
                     Toggle("全辞書", isOn: $model.searchAll)
                         .toggleStyle(.checkbox)
+                    Menu {
+                        ForEach(Array(history.queries.prefix(12)), id: \.self) { q in
+                            Button(q) {
+                                model.setQueryAndSearch(q)
+                            }
+                        }
+                        Divider()
+                        Button("履歴を消去") {
+                            history.clear()
+                        }
+                    } label: {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .foregroundStyle(.secondary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .opacity(history.queries.isEmpty ? 0.35 : 1)
+                    .disabled(history.queries.isEmpty)
+                    .help("検索履歴")
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(Color(nsColor: .controlBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-                Text(model.status).font(.caption).foregroundStyle(.secondary)
+                Text(model.status)
+                    .font(.system(size: max(11, fontSize - 2)))
+                    .foregroundStyle(paperMuted)
                 Divider()
 
                 if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.hits.isEmpty {
                     Text("該当なし")
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: fontSize))
+                        .foregroundStyle(paperMuted)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(paperBackground)
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 16) {
                             if model.searchAll {
                                 ForEach(groupedHits, id: \.title) { group in
                                     Text(group.title)
-                                        .font(.caption)
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(.secondary)
+                                        .font(.system(size: max(11, fontSize - 2), weight: .semibold))
+                                        .foregroundStyle(paperMuted)
                                     ForEach(group.hits) { hit in
                                         hitRow(hit)
                                     }
@@ -332,11 +523,16 @@ struct ContentView: View {
                                 }
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 1)
                     }
+                    .background(paperBackground)
                 }
             }
             .padding(20)
+            .background(paperBackground.ignoresSafeArea())
         }
+        .preferredColorScheme(preferredScheme)
         .task {
             model.scan()
             model.search()
