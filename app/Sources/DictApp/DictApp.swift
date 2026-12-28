@@ -407,7 +407,7 @@ struct DictApp: App {
         WindowGroup("DictApp") {
             ContentView()
         }
-        .defaultSize(width: 1000, height: 660)
+        .defaultSize(width: 1040, height: 640)
 
         Settings {
             SettingsView()
@@ -416,7 +416,7 @@ struct DictApp: App {
 }
 
 struct SettingsView: View {
-    @AppStorage("fontSize") private var fontSize: Double = 14
+    @AppStorage("fontSize") private var fontSize: Double = 15
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("paper") private var paper = "default"
     @StateObject private var history = SearchHistoryStore.shared
@@ -485,54 +485,288 @@ private func renderedText(_ segments: [Segment]) -> Text {
     return t
 }
 
-struct ContentView: View {
-    @StateObject private var model = DictModel()
-    @StateObject private var history = SearchHistoryStore.shared
-    @State private var filter = ""
-    @AppStorage("fontSize") private var fontSize: Double = 14
-    @AppStorage("appearance") private var appearance = "system"
-    @AppStorage("paper") private var paper = "default"
+// MARK: - Design tokens (Apple HIG / Reader First)
 
-    private var preferredScheme: ColorScheme? {
-        switch appearance {
-        case "light": return .light
-        case "dark": return .dark
-        default: return nil
-        }
+enum DS {
+    // Spacing scale: 4, 8, 12, 16, 24, 32, 40
+    static let sp4: CGFloat = 4
+    static let sp8: CGFloat = 8
+    static let sp12: CGFloat = 12
+    static let sp16: CGFloat = 16
+    static let sp24: CGFloat = 24
+    static let sp32: CGFloat = 32
+    static let sp40: CGFloat = 40
+
+    // Type scale
+    static let caption: CGFloat = 11
+    static let body: CGFloat = 13
+    static let read: CGFloat = 15
+    static let title: CGFloat = 22
+    static let large: CGFloat = 28
+
+    // Metrics
+    static let controlH: CGFloat = 30
+    static let hitMinH: CGFloat = 44
+    static let toolbarH: CGFloat = 52
+
+    // Radius
+    static let rSmall: CGFloat = 7
+    static let rMedium: CGFloat = 10
+    static let rWindow: CGFloat = 12
+
+    static func font(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight)
     }
 
-    private var paperBackground: Color {
-        switch paper {
-        case "sepia":
-            return Color(red: 247 / 255, green: 241 / 255, blue: 227 / 255)
-        case "dark":
-            return Color(red: 0.07, green: 0.07, blue: 0.08)
-        default:
-            return Color(nsColor: .windowBackgroundColor)
+    static func palette(scheme: ColorScheme, paper: String) -> DSPalette {
+        let isDark = scheme == .dark || paper == "dark"
+        var p = isDark ? DSPalette.dark : DSPalette.light
+        if paper == "sepia" {
+            p.surface = Color(hex: 0xF7F1E3)
+            p.text = Color(hex: 0x2B2118)
+            p.text2 = Color(hex: 0x6B5B45)
         }
+        return p
+    }
+}
+
+extension Color {
+    init(hex: UInt32) {
+        let r = Double((hex >> 16) & 0xFF) / 255
+        let g = Double((hex >> 8) & 0xFF) / 255
+        let b = Double(hex & 0xFF) / 255
+        self.init(red: r, green: g, blue: b)
+    }
+}
+
+struct DSPalette {
+    var bg: Color
+    var surface: Color
+    var surface2: Color
+    var text: Color
+    var text2: Color
+    var text3: Color
+    var accent: Color
+    var accentSoft: Color
+    var hairline: Color
+    var rowHover: Color
+
+    static let light = DSPalette(
+        bg: Color(hex: 0xF2F2F7),
+        surface: Color(hex: 0xFFFFFF),
+        surface2: Color(hex: 0xFAFAFC),
+        text: Color(hex: 0x1D1D1F),
+        text2: Color(hex: 0x6E6E73),
+        text3: Color(hex: 0x8E8E93),
+        accent: Color(hex: 0x007AFF),
+        accentSoft: Color(hex: 0x007AFF).opacity(0.10),
+        hairline: Color.black.opacity(0.08),
+        rowHover: Color.black.opacity(0.035)
+    )
+
+    static let dark = DSPalette(
+        bg: Color(hex: 0x141416),
+        surface: Color(hex: 0x1D1D1F),
+        surface2: Color(hex: 0x232326),
+        text: Color(hex: 0xF5F5F7),
+        text2: Color(hex: 0xA1A1A6),
+        text3: Color(hex: 0x6E6E73),
+        accent: Color(hex: 0x0A84FF),
+        accentSoft: Color(hex: 0x0A84FF).opacity(0.10),
+        hairline: Color.white.opacity(0.10),
+        rowHover: Color.white.opacity(0.05)
+    )
+}
+
+// MARK: - Reader First components
+
+private struct PillButton: View {
+    let title: String
+    let primary: Bool
+    let palette: DSPalette
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: DS.caption, weight: .medium))
+                .foregroundStyle(primary ? Color.white : palette.text)
+                .padding(.horizontal, DS.sp16)
+                .frame(height: DS.controlH)
+                .background(
+                    Capsule().fill(primary ? palette.accent : (hovering ? palette.rowHover : palette.surface))
+                )
+                .overlay(
+                    Capsule().stroke(primary ? Color.clear : palette.hairline, lineWidth: 1)
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 && isEnabled }
+        .opacity(isEnabled ? (primary && hovering ? 0.9 : 1) : 0.4)
+    }
+}
+
+private struct ToolbarButton: View {
+    let title: String
+    let systemImage: String?
+    let palette: DSPalette
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DS.sp4) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: DS.caption, weight: .medium))
+                }
+                Text(title)
+                    .font(.system(size: DS.caption, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(palette.text)
+            .padding(.horizontal, DS.sp12)
+            .frame(height: DS.controlH)
+            .background(
+                RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous)
+                    .fill(hovering ? palette.rowHover : palette.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous)
+                    .stroke(palette.hairline, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 && isEnabled }
+        .opacity(isEnabled ? 1 : 0.4)
+    }
+}
+
+private struct HitRowView: View {
+    let hit: Hit
+    let selected: Bool
+    let palette: DSPalette
+    let action: () -> Void
+    @State private var hovering = false
+
+    private var snippet: String {
+        var raw = hit.segments.compactMap { segment -> String? in
+            if case .text(let value) = segment { return value }
+            return nil
+        }.joined()
+        raw = DictModel.stripGaijiMarkers(raw)
+        raw = raw.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.count > 80 {
+            return String(raw.prefix(80)) + "…"
+        }
+        return raw
     }
 
-    private var paperText: Color {
-        switch paper {
-        case "sepia":
-            return Color(red: 0.16, green: 0.13, blue: 0.09)
-        case "dark":
-            return Color(red: 0.92, green: 0.92, blue: 0.90)
-        default:
-            return .primary
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: DS.sp4) {
+                Text(hit.heading)
+                    .font(.system(size: DS.body, weight: .semibold))
+                    .foregroundStyle(palette.text)
+                    .lineLimit(1)
+                Text(hit.dictTitle)
+                    .font(.system(size: DS.caption))
+                    .foregroundStyle(palette.text2)
+                    .lineLimit(1)
+                Text(snippet)
+                    .font(.system(size: DS.caption))
+                    .foregroundStyle(palette.text3)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, DS.sp12)
+            .padding(.horizontal, DS.sp16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: DS.hitMinH, alignment: .topLeading)
+            .background(selected ? palette.accentSoft : (hovering ? palette.rowHover : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(palette.hairline).frame(height: 1)
         }
     }
+}
 
-    private var paperMuted: Color {
-        switch paper {
-        case "sepia":
-            return Color(red: 0.42, green: 0.35, blue: 0.24)
-        case "dark":
-            return Color(red: 0.68, green: 0.68, blue: 0.66)
-        default:
-            return Color.primary.opacity(0.65)
+private struct DictPickerRow: View {
+    let title: String
+    let selected: Bool
+    let palette: DSPalette
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DS.sp8) {
+                Text(title)
+                    .font(.system(size: DS.body, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(palette.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: DS.caption, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                }
+            }
+            .padding(.horizontal, DS.sp16)
+            .frame(maxWidth: .infinity, minHeight: DS.hitMinH, alignment: .leading)
+            .background(selected ? palette.accentSoft : (hovering ? palette.rowHover : Color.clear))
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(palette.hairline).frame(height: 1)
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
+}
+
+private struct DictPickerFooter: View {
+    let palette: DSPalette
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DS.sp8) {
+                Image(systemName: "folder.badge.plus")
+                    .font(.system(size: DS.body))
+                Text("フォルダを追加")
+                    .font(.system(size: DS.body))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(palette.text)
+            .padding(.horizontal, DS.sp16)
+            .frame(height: DS.hitMinH)
+            .background(hovering ? palette.rowHover : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+private struct DictionaryPickerView: View {
+    @ObservedObject var model: DictModel
+    @Binding var filter: String
+    let palette: DSPalette
+    let onSelect: (DictInfo) -> Void
+    let onAddFolder: () -> Void
 
     private var filteredDicts: [DictInfo] {
         let q = filter.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -542,145 +776,494 @@ struct ContentView: View {
         }
     }
 
-    private var groupedHits: [(title: String, hits: [Hit])] {
-        var order: [String] = []
-        var map: [String: [Hit]] = [:]
-        for hit in model.hits {
-            if map[hit.dictTitle] == nil { order.append(hit.dictTitle) }
-            map[hit.dictTitle, default: []].append(hit)
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: DS.sp8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: DS.caption, weight: .medium))
+                    .foregroundStyle(palette.text3)
+                TextField("辞書を絞り込み", text: $filter)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: DS.body))
+                    .foregroundStyle(palette.text)
+            }
+            .padding(.horizontal, DS.sp12)
+            .frame(height: DS.controlH)
+            .background(Capsule().fill(palette.bg))
+            .overlay(Capsule().stroke(palette.hairline, lineWidth: 1))
+            .padding(DS.sp12)
+
+            Rectangle().fill(palette.hairline).frame(height: 1)
+
+            List {
+                ForEach(filteredDicts, id: \.path) { d in
+                    DictPickerRow(
+                        title: d.title,
+                        selected: model.selected == d.path,
+                        palette: palette
+                    ) {
+                        onSelect(d)
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(palette.surface)
+
+            Rectangle().fill(palette.hairline).frame(height: 1)
+
+            DictPickerFooter(palette: palette, action: onAddFolder)
         }
-        return order.map { ($0, map[$0] ?? []) }
+        .frame(width: 300, height: 360)
+        .background(palette.surface)
+    }
+}
+
+// MARK: - Content view
+
+struct ContentView: View {
+    @StateObject private var model = DictModel()
+    @StateObject private var history = SearchHistoryStore.shared
+    @State private var filter = ""
+    @State private var selectedHitID: UUID?
+    @State private var selectedHitKey: String?
+    @State private var showDictPicker = false
+    @FocusState private var queryFocused: Bool
+    @State private var historyHovering = false
+    @State private var dictHovering = false
+    @State private var toastMessage: String?
+    @State private var toastSerial = 0
+
+    @AppStorage("fontSize") private var fontSize: Double = 15
+    @AppStorage("appearance") private var appearance = "system"
+    @AppStorage("paper") private var paper = "default"
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var preferredScheme: ColorScheme? {
+        switch appearance {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
+
+    private var effectiveScheme: ColorScheme {
+        switch appearance {
+        case "light": return .light
+        case "dark": return .dark
+        default: return colorScheme
+        }
+    }
+
+    private var palette: DSPalette {
+        DS.palette(scheme: effectiveScheme, paper: paper)
+    }
+
+    private var currentDictTitle: String {
+        guard let path = model.selected else { return "辞書を選択" }
+        return model.dicts.first(where: { $0.path == path })?.title ?? "辞書を選択"
+    }
+
+    private var currentHit: Hit? {
+        if let id = selectedHitID, let hit = model.hits.first(where: { $0.id == id }) {
+            return hit
+        }
+        return model.hits.first
+    }
+
+    private func hitKey(_ hit: Hit) -> String {
+        hit.dictTitle + "\u{1F}" + hit.heading
+    }
+
+    private func syncSelection() {
+        guard let first = model.hits.first else {
+            selectedHitID = nil
+            selectedHitKey = nil
+            return
+        }
+        if let key = selectedHitKey, let match = model.hits.first(where: { hitKey($0) == key }) {
+            selectedHitID = match.id
+            return
+        }
+        selectedHitID = first.id
+        selectedHitKey = hitKey(first)
+    }
+
+    private func plainBody(for hit: Hit) -> String {
+        let joined = hit.segments.compactMap { segment -> String? in
+            if case .text(let value) = segment { return value }
+            return nil
+        }.joined()
+        return DictModel.stripGaijiMarkers(joined)
+    }
+
+    private func copyToPasteboard(_ text: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+    }
+
+    private struct NoteEntry: Codable {
+        let dict: String
+        let heading: String
+        let body: String
+        let added: String
+    }
+
+    private func appendNote(for hit: Hit) {
+        let fm = FileManager.default
+        let base: URL
+        if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            base = appSupport
+        } else {
+            base = URL(fileURLWithPath: NSHomeDirectory())
+                .appendingPathComponent("Library/Application Support", isDirectory: true)
+        }
+        let dir = base.appendingPathComponent("DictApp", isDirectory: true)
+        let file = dir.appendingPathComponent("notes.jsonl")
+        let entry = NoteEntry(
+            dict: hit.dictTitle,
+            heading: hit.heading,
+            body: plainBody(for: hit),
+            added: ISO8601DateFormatter().string(from: Date())
+        )
+        guard var data = try? JSONEncoder().encode(entry) else { return }
+        data.append(0x0A)
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            if !fm.fileExists(atPath: file.path) {
+                fm.createFile(atPath: file.path, contents: nil)
+            }
+            let handle = try FileHandle(forWritingTo: file)
+            _ = try handle.seekToEnd()
+            try handle.write(contentsOf: data)
+            try handle.close()
+        } catch {
+            // Keep the UI responsive even if the note cannot be persisted.
+        }
+    }
+
+    private func showToast(_ message: String) {
+        toastSerial &+= 1
+        withAnimation(.easeOut(duration: 0.15)) {
+            toastMessage = message
+        }
+    }
+
+    private func searchField(_ p: DSPalette) -> some View {
+        HStack(spacing: DS.sp8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: DS.caption, weight: .medium))
+                .foregroundStyle(p.text3)
+            TextField("辞書を検索", text: $model.query)
+                .textFieldStyle(.plain)
+                .font(.system(size: DS.body))
+                .foregroundStyle(p.text)
+                .focused($queryFocused)
+                .onSubmit { model.searchNow() }
+        }
+        .padding(.horizontal, DS.sp12)
+        .frame(maxWidth: 420)
+        .frame(height: DS.controlH)
+        .background(Capsule().fill(p.bg))
+        .overlay(Capsule().stroke(queryFocused ? p.accent : p.hairline, lineWidth: 1))
+        .overlay(
+            Capsule()
+                .stroke(p.accentSoft, lineWidth: 3)
+                .padding(-1.5)
+                .opacity(queryFocused ? 1 : 0)
+        )
+        .contentShape(Capsule())
+    }
+
+    private func historyMenu(_ p: DSPalette) -> some View {
+        Menu {
+            ForEach(Array(history.queries.prefix(12)), id: \.self) { q in
+                Button(q) {
+                    model.setQueryAndSearch(q)
+                }
+            }
+            Divider()
+            Button("履歴を消去") {
+                history.clear()
+            }
+        } label: {
+            Image(systemName: "clock.arrow.circlepath")
+                .font(.system(size: DS.body, weight: .medium))
+                .foregroundStyle(p.text2)
+                .frame(width: DS.controlH, height: DS.controlH)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous)
+                        .fill(historyHovering && !history.queries.isEmpty ? p.rowHover : p.surface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous)
+                        .stroke(p.hairline, lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .onHover { historyHovering = $0 && !history.queries.isEmpty }
+        .opacity(history.queries.isEmpty ? 0.35 : 1)
+        .disabled(history.queries.isEmpty)
+        .help("検索履歴")
+    }
+
+    private func dictChooserButton(_ p: DSPalette) -> some View {
+        Button {
+            showDictPicker.toggle()
+        } label: {
+            HStack(spacing: DS.sp4) {
+                Text(currentDictTitle)
+                    .font(.system(size: DS.body))
+                    .foregroundStyle(p.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 180, alignment: .leading)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: DS.caption, weight: .semibold))
+                    .foregroundStyle(p.text2)
+            }
+            .padding(.horizontal, DS.sp12)
+            .frame(height: DS.controlH)
+            .background(
+                RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous)
+                    .fill(dictHovering ? p.rowHover : p.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous)
+                    .stroke(p.hairline, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { dictHovering = $0 }
+        .popover(isPresented: $showDictPicker, arrowEdge: .bottom) {
+            DictionaryPickerView(
+                model: model,
+                filter: $filter,
+                palette: p,
+                onSelect: { d in
+                    model.selected = d.path
+                    showDictPicker = false
+                    model.searchNow()
+                },
+                onAddFolder: {
+                    showDictPicker = false
+                    model.pickFolder()
+                }
+            )
+        }
+    }
+
+    private func toolbar(_ p: DSPalette) -> some View {
+        HStack(spacing: DS.sp12) {
+            searchField(p)
+                .layoutPriority(1)
+            Picker("検索方法", selection: $model.method) {
+                Text("前方一致").tag(0)
+                Text("後方一致").tag(1)
+                Text("完全一致").tag(2)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 190)
+            Toggle("全辞書", isOn: $model.searchAll)
+                .toggleStyle(.checkbox)
+                .font(.system(size: DS.body))
+                .foregroundStyle(p.text)
+                .disabled(model.fullText)
+            Toggle("全文", isOn: $model.fullText)
+                .toggleStyle(.checkbox)
+                .font(.system(size: DS.body))
+                .foregroundStyle(p.text)
+            Spacer(minLength: DS.sp8)
+            if model.fullText {
+                ToolbarButton(
+                    title: "全文索引を作成",
+                    systemImage: "text.magnifyingglass",
+                    palette: p
+                ) {
+                    model.buildFullTextIndex()
+                }
+                .disabled(model.isIndexing)
+            }
+            historyMenu(p)
+            dictChooserButton(p)
+        }
+        .padding(.horizontal, DS.sp16)
+        .frame(height: DS.toolbarH)
+        .background(p.surface2)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(p.hairline).frame(height: 1)
+        }
+    }
+
+    private func resultsPane(_ p: DSPalette) -> some View {
+        VStack(spacing: 0) {
+            Text(model.status)
+                .font(.system(size: DS.caption))
+                .foregroundStyle(p.text3)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.horizontal, DS.sp16)
+                .padding(.vertical, DS.sp12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(p.hairline).frame(height: 1)
+                }
+
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(model.hits) { hit in
+                        HitRowView(
+                            hit: hit,
+                            selected: selectedHitID == hit.id,
+                            palette: p
+                        ) {
+                            selectedHitID = hit.id
+                            selectedHitKey = hitKey(hit)
+                        }
+                    }
+                }
+            }
+        }
+        .background(p.surface)
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(p.hairline).frame(width: 1)
+        }
+    }
+
+    private func emptyState(_ text: String, palette p: DSPalette) -> some View {
+        Text(text)
+            .font(.system(size: DS.caption))
+            .foregroundStyle(p.text2)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func readerContent(_ hit: Hit, palette p: DSPalette) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(hit.dictTitle.uppercased())
+                    .font(.system(size: DS.caption, weight: .semibold))
+                    .foregroundStyle(p.accent)
+                    .tracking(DS.caption * 0.06)
+                Text(hit.heading)
+                    .font(.system(size: DS.large, weight: .bold))
+                    .foregroundStyle(p.text)
+                    .lineSpacing(DS.sp4)
+                    .tracking(-DS.large * 0.015)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, DS.sp8)
+                renderedText(hit.segments)
+                    .font(.system(size: fontSize))
+                    .foregroundStyle(p.text)
+                    .lineSpacing(fontSize * 0.85)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, DS.sp24)
+                actionRow(hit, palette: p)
+            }
+            .frame(maxWidth: 660, alignment: .leading)
+            .padding(.top, DS.sp40)
+            .padding(.horizontal, DS.sp32)
+            .padding(.bottom, DS.sp32)
+            .frame(maxWidth: .infinity)
+        }
+        .background(p.surface)
+    }
+
+    private func actionRow(_ hit: Hit, palette p: DSPalette) -> some View {
+        HStack(spacing: DS.sp8) {
+            PillButton(title: "引用をコピー", primary: true, palette: p) {
+                copyToPasteboard(plainBody(for: hit) + "\n――" + hit.dictTitle)
+                showToast("引用をコピーしました")
+            }
+            PillButton(title: "コピー", primary: false, palette: p) {
+                copyToPasteboard(plainBody(for: hit))
+                showToast("コピーしました")
+            }
+            PillButton(title: "単語ノート", primary: false, palette: p) {
+                appendNote(for: hit)
+                showToast("単語ノートに追加しました")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, DS.sp16)
+        .overlay(alignment: .top) {
+            Rectangle().fill(p.hairline).frame(height: 1)
+        }
+        .padding(.top, DS.sp32)
     }
 
     @ViewBuilder
-    private func hitRow(_ hit: Hit) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(hit.heading)
-                .font(.system(size: fontSize + 2, weight: .semibold))
-                .foregroundStyle(paperText)
-            renderedText(hit.segments)
-                .font(.system(size: fontSize))
-                .foregroundStyle(paperText)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+    private func readerPane(_ p: DSPalette) -> some View {
+        let trimmed = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            emptyState("語を入力して検索", palette: p)
+        } else if model.hits.isEmpty {
+            emptyState("該当なし", palette: p)
+        } else if let hit = currentHit {
+            readerContent(hit, palette: p)
+        } else {
+            emptyState("", palette: p)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        Divider()
+    }
+
+    private func splitBody(_ p: DSPalette) -> some View {
+        HStack(spacing: 0) {
+            resultsPane(p)
+                .frame(width: 300)
+            readerPane(p)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(p.surface)
     }
 
     var body: some View {
-        NavigationSplitView {
+        let p = palette
+        ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                TextField("辞書を絞り込み", text: $filter)
-                    .textFieldStyle(.roundedBorder)
-                    .padding(8)
-                List(filteredDicts, id: \.path, selection: $model.selected) { d in
-                    Text(d.title).lineLimit(1)
-                }
+                toolbar(p)
+                splitBody(p)
             }
-            .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 320)
-            .toolbar {
-                Button {
-                    model.pickFolder()
-                } label: {
-                    Label("フォルダを追加", systemImage: "folder.badge.plus")
-                }
-            }
-        } detail: {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("辞書を検索", text: $model.query)
-                        .textFieldStyle(.plain)
-                        .onSubmit { model.searchNow() }
-                    Picker("検索方法", selection: $model.method) {
-                        Text("前方一致").tag(0)
-                        Text("後方一致").tag(1)
-                        Text("完全一致").tag(2)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 210)
-                    Toggle("全辞書", isOn: $model.searchAll)
-                        .toggleStyle(.checkbox)
-                        .disabled(model.fullText)
-                    Toggle("全文", isOn: $model.fullText)
-                        .toggleStyle(.checkbox)
-                    Menu {
-                        ForEach(Array(history.queries.prefix(12)), id: \.self) { q in
-                            Button(q) {
-                                model.setQueryAndSearch(q)
-                            }
-                        }
-                        Divider()
-                        Button("履歴を消去") {
-                            history.clear()
-                        }
-                    } label: {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .foregroundStyle(.secondary)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .opacity(history.queries.isEmpty ? 0.35 : 1)
-                    .disabled(history.queries.isEmpty)
-                    .help("検索履歴")
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color(nsColor: .controlBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(p.bg)
 
-                Text(model.status)
-                    .font(.system(size: max(11, fontSize - 2)))
-                    .foregroundStyle(paperMuted)
-                Divider()
-
-                if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.hits.isEmpty {
-                    Text("該当なし")
-                        .font(.system(size: fontSize))
-                        .foregroundStyle(paperMuted)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(paperBackground)
-                } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 16) {
-                            if model.searchAll && !model.fullText {
-                                ForEach(groupedHits, id: \.title) { group in
-                                    Text(group.title)
-                                        .font(.system(size: max(11, fontSize - 2), weight: .semibold))
-                                        .foregroundStyle(paperMuted)
-                                    ForEach(group.hits) { hit in
-                                        hitRow(hit)
-                                    }
-                                }
-                            } else {
-                                ForEach(model.hits) { hit in
-                                    hitRow(hit)
-                                }
-                            }
+            if let message = toastMessage {
+                Text(message)
+                    .font(.system(size: DS.caption))
+                    .foregroundStyle(p.text)
+                    .padding(.horizontal, DS.sp16)
+                    .padding(.vertical, DS.sp8)
+                    .background(Capsule().fill(p.surface2))
+                    .overlay(Capsule().stroke(p.hairline, lineWidth: 1))
+                    .padding(.bottom, DS.sp24)
+                    .id(toastSerial)
+                    .task(id: toastSerial) {
+                        try? await Task.sleep(nanoseconds: 1_600_000_000)
+                        guard !Task.isCancelled else { return }
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            toastMessage = nil
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 1)
                     }
-                    .background(paperBackground)
-                }
-            }
-            .padding(20)
-            .background(paperBackground.ignoresSafeArea())
-            .toolbar {
-                Button {
-                    model.buildFullTextIndex()
-                } label: {
-                    Label("全文索引を作成", systemImage: "text.magnifyingglass")
-                }
-                .disabled(!model.fullText || model.isIndexing)
             }
         }
+        .frame(minWidth: 900, minHeight: 560)
+        .background(p.bg)
         .preferredColorScheme(preferredScheme)
         .task {
             model.scan()
             model.search()
+            syncSelection()
+        }
+        .onChange(of: model.hits.map(\.id)) { _ in
+            syncSelection()
         }
     }
 }
