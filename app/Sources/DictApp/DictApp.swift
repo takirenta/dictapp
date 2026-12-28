@@ -2,10 +2,15 @@ import SwiftUI
 import AppKit
 import CEBP
 
+enum Segment {
+    case text(String)
+    case image(NSImage)
+}
+
 struct Hit: Identifiable {
     let id = UUID()
     let heading: String
-    let text: String
+    let segments: [Segment]
 }
 
 struct DictInfo: Identifiable, Hashable {
@@ -100,11 +105,41 @@ final class DictModel: ObservableObject {
                 tb.withUnsafeMutableBufferPointer { p in
                     _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
                 }
-                out.append(Hit(heading: String(cString: hb), text: String(cString: tb)))
+                out.append(Hit(heading: String(cString: hb),
+                               segments: Self.segments(from: String(cString: tb), book: h)))
             }
         }
         hits = out
         status = "\(out.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)"
+    }
+
+    /// Split libeb text into plain text and gaiji images (markers: [[G:<wide>:<code>]]).
+    nonisolated static func segments(from text: String, book: UnsafeMutableRawPointer) -> [Segment] {
+        var out: [Segment] = []
+        var rest = text[...]
+        while let start = rest.range(of: "[[G:"),
+              let end = rest[start.upperBound...].range(of: "]]") {
+            if start.lowerBound > rest.startIndex {
+                out.append(.text(String(rest[rest.startIndex..<start.lowerBound])))
+            }
+            let payload = rest[start.upperBound..<end.lowerBound]
+            let parts = payload.split(separator: ":")
+            if parts.count == 2, let wide = Int32(parts[0]), let code = Int32(parts[1]) {
+                var buf = [CChar](repeating: 0, count: 32768)
+                let n = buf.withUnsafeMutableBufferPointer { p in
+                    gaiji_png(book, wide, code, p.baseAddress, Int32(p.count))
+                }
+                if n > 0, let img = NSImage(data: Data(bytes: buf, count: Int(n))) {
+                    img.size = NSSize(width: 14, height: 14)
+                    out.append(.image(img))
+                }
+            }
+            rest = rest[end.upperBound...]
+        }
+        if rest.startIndex < rest.endIndex {
+            out.append(.text(String(rest)))
+        }
+        return out
     }
 }
 
@@ -116,6 +151,19 @@ struct DictApp: App {
         }
         .defaultSize(width: 1000, height: 660)
     }
+}
+
+private func renderedText(_ segments: [Segment]) -> Text {
+    var t = Text("")
+    for s in segments {
+        switch s {
+        case .text(let str):
+            t = t + Text(str)
+        case .image(let img):
+            t = t + Text(Image(nsImage: img))
+        }
+    }
+    return t
 }
 
 struct ContentView: View {
@@ -182,7 +230,7 @@ struct ContentView: View {
                             ForEach(model.hits) { hit in
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(hit.heading).font(.headline)
-                                    Text(hit.text)
+                                    renderedText(hit.segments)
                                         .textSelection(.enabled)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }

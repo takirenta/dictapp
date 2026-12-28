@@ -15,6 +15,7 @@ int book_hit_heading(void *h, int i, char *out, int outsz);
 int book_hit_text(void *h, int i, char *out, int outsz);
 void book_close(void *h);
 int scan_books_c(const char *root, char *out, int outsz);
+int gaiji_png(void *vh, int wide, int code, char *out, int outsz);
 
 #ifdef __cplusplus
 }
