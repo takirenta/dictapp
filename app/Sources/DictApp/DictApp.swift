@@ -1092,11 +1092,21 @@ struct ContentView: View {
 
     /// Collapse dictionary-specific heading shapes (e.g. `みんしゅ‐しゅぎ【民主主義】`) to the headword.
     private func normalizedHeading(_ h: String) -> String {
-        var s = h
+        var s = cleanHeading(h)
         if let a = s.firstIndex(of: "【"), let b = s.lastIndex(of: "】"), a < b {
             s = String(s[s.index(after: a)..<b])
         }
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Strip dictionary markup decoration (◆ → ¶ etc.) from a displayed heading.
+    private func cleanHeading(_ h: String) -> String {
+        var s = h.trimmingCharacters(in: .whitespacesAndNewlines)
+        let junk: Set<Character> = ["◆","◇","■","□","▲","△","▼","▽","●","○","◎","◯","★","☆",
+                                    "※","＊","*","→","←","↑","↓","¶","§","＃","#","・","･"]
+        while let f = s.first, junk.contains(f) || f == " " || f == "　" { s.removeFirst() }
+        while let l = s.last, junk.contains(l) || l == " " || l == "　" { s.removeLast() }
+        return s
     }
 
     /// 0 = the dictionary chosen in the toolbar, then a short preference list, then the rest.
@@ -1559,7 +1569,7 @@ struct ContentView: View {
                     .font(.system(size: DS.caption, weight: .semibold))
                     .foregroundStyle(p.accent)
                     .tracking(DS.caption * 0.06)
-                Text(hit.heading)
+                Text(cleanHeading(hit.heading))
                     .font(.system(size: DS.large, weight: .bold))
                     .foregroundStyle(p.text)
                     .lineSpacing(DS.sp4)
