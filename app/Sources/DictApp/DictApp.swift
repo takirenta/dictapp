@@ -14,6 +14,190 @@ struct Hit: Identifiable, Sendable {
     let dictTitle: String
 }
 
+enum NoteTemplate {
+    static let `default` = """
+---
+reading: {{読み}}
+tags: [辞書]
+added: {{日付}}
+---
+
+# {{見出し}}
+
+## {{辞書}}
+
+{{引用}}
+"""
+
+    static func expand(_ template: String, hit: Hit) -> String {
+        let values: [(String, String)] = [
+            ("{{見出し}}", NoteWriter.normalizedHeading(hit.heading)),
+            ("{{読み}}", NoteWriter.reading(for: hit)),
+            ("{{辞書}}", hit.dictTitle),
+            ("{{本文}}", NoteWriter.plainBody(for: hit)),
+            ("{{引用}}", NoteWriter.quoteBlock(for: hit)),
+            ("{{日付}}", NoteWriter.dateString())
+        ]
+        var output = ""
+        var rest = template[...]
+        while !rest.isEmpty {
+            var bestRange: Range<String.Index>?
+            var replacement = ""
+            for (token, value) in values {
+                if let range = rest.range(of: token) {
+                    if bestRange == nil || range.lowerBound < bestRange!.lowerBound {
+                        bestRange = range
+                        replacement = value
+                    }
+                }
+            }
+            guard let range = bestRange else {
+                output += rest
+                break
+            }
+            output += rest[..<range.lowerBound]
+            output += replacement
+            rest = rest[range.upperBound...]
+        }
+        return output
+    }
+}
+
+enum NoteWriter {
+    static func normalizedHeading(_ h: String) -> String {
+        var s = cleanHeading(h)
+        if let a = s.firstIndex(of: "【"), let b = s.lastIndex(of: "】"), a < b {
+            s = String(s[s.index(after: a)..<b])
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func cleanHeading(_ h: String) -> String {
+        var s = h.trimmingCharacters(in: .whitespacesAndNewlines)
+        let junk: Set<Character> = ["◆","◇","■","□","▲","△","▼","▽","●","○","◎","◯","★","☆",
+                                    "※","＊","*","→","←","↑","↓","¶","§","＃","#","・","･"]
+        while let f = s.first, junk.contains(f) || f == " " || f == "　" { s.removeFirst() }
+        while let l = s.last, junk.contains(l) || l == " " || l == "　" { s.removeLast() }
+        return s
+    }
+
+    static func reading(for hit: Hit) -> String {
+        guard let idx = hit.heading.firstIndex(of: "【") else { return "" }
+        return String(hit.heading[..<idx]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func plainBody(for hit: Hit) -> String {
+        let joined = hit.segments.compactMap { segment -> String? in
+            if case .text(let value) = segment { return value }
+            return nil
+        }.joined()
+        return DictModel.stripGaijiMarkers(joined)
+    }
+
+    static func quoteBlock(for hit: Hit) -> String {
+        let body = plainBody(for: hit)
+        return body
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.isEmpty ? ">" : "> \($0)" }
+            .joined(separator: "\n")
+    }
+
+    static func dateString() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: Date())
+    }
+
+    static func sanitizedFileName(for heading: String) -> String {
+        let base = normalizedHeading(heading)
+        let forbidden: Set<Character> = ["/", "\\", ":", "*", "?", "\"", "<", ">", "|"]
+        var out = ""
+        var inWhitespace = false
+        for ch in base {
+            if forbidden.contains(ch) || ch.isNewline {
+                out.append("_")
+                inWhitespace = false
+            } else if ch.isWhitespace {
+                if !inWhitespace {
+                    out.append("_")
+                    inWhitespace = true
+                }
+            } else {
+                out.append(ch)
+                inWhitespace = false
+            }
+        }
+        let truncated = String(out.prefix(80))
+        return truncated.isEmpty ? "無題" : truncated
+    }
+
+    static func mergedSection(existing: String, hit: Hit) -> String {
+        let dictTitle = hit.dictTitle
+        let headingLine = "## \(dictTitle)"
+        let target = headingLine.trimmingCharacters(in: .whitespaces)
+        let quoteLines = quoteBlock(for: hit)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+        let blockLines = [headingLine, ""] + quoteLines
+        let sectionBody = blockLines.joined(separator: "\n") + "\n"
+
+        let hadTrailingNewline = existing.hasSuffix("\n")
+        var lines = existing.components(separatedBy: "\n")
+        if hadTrailingNewline, lines.last == "" {
+            lines.removeLast()
+        }
+        if let start = lines.firstIndex(where: {
+            $0.trimmingCharacters(in: .whitespaces) == target
+        }) {
+            var end = start + 1
+            while end < lines.count && !lines[end].hasPrefix("## ") {
+                end += 1
+            }
+            var newLines = Array(lines[..<start])
+            newLines.append(contentsOf: blockLines)
+            newLines.append(contentsOf: lines[end...])
+            var result = newLines.joined(separator: "\n")
+            if hadTrailingNewline || end == lines.count {
+                result += "\n"
+            }
+            return result
+        }
+
+        if existing.isEmpty {
+            return sectionBody
+        }
+        var updated = existing
+        if updated.hasSuffix("\n\n") {
+            updated += sectionBody
+        } else if updated.hasSuffix("\n") {
+            updated += "\n" + sectionBody
+        } else {
+            updated += "\n\n" + sectionBody
+        }
+        return updated
+    }
+
+    static func save(hit: Hit, to folder: URL, template: String) -> Result<URL, Error> {
+        let fileName = sanitizedFileName(for: hit.heading) + ".md"
+        let url = folder.appendingPathComponent(fileName)
+        do {
+            let fm = FileManager.default
+            if fm.fileExists(atPath: url.path) {
+                let existing = try String(contentsOf: url, encoding: .utf8)
+                let updated = mergedSection(existing: existing, hit: hit)
+                try updated.write(to: url, atomically: true, encoding: .utf8)
+            } else {
+                let text = NoteTemplate.expand(template, hit: hit)
+                try text.write(to: url, atomically: true, encoding: .utf8)
+            }
+            return .success(url)
+        } catch {
+            return .failure(error)
+        }
+    }
+}
+
 struct Candidate: Identifiable {
     let heading: String
     let hits: [Hit]
@@ -617,12 +801,25 @@ struct ReadingModeCommands: Commands {
     }
 }
 
+private func chooseFolder(startingAt path: String) -> URL? {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.allowsMultipleSelection = false
+    if !path.isEmpty {
+        panel.directoryURL = URL(fileURLWithPath: path, isDirectory: true)
+    }
+    return panel.runModal() == .OK ? panel.url : nil
+}
+
 struct SettingsView: View {
     @AppStorage("fontSize") private var fontSize: Double = 13
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("paper") private var paper = "default"
     @AppStorage("readingMode") private var readingMode = false
     @AppStorage("citationFormat") private var citationFormat = "markdown"
+    @AppStorage("notesFolder") private var notesFolder = ""
+    @AppStorage("noteTemplate") private var noteTemplate = ""
     @StateObject private var history = SearchHistoryStore.shared
 
     var body: some View {
@@ -653,6 +850,43 @@ struct SettingsView: View {
                     Text("プレーン（本文＋――辞書名）").tag("plain")
                 }
             }
+            Section("ノート") {
+                HStack(spacing: 12) {
+                    Text("保存先")
+                    Text(notesFolder.isEmpty ? "未設定" : notesFolder)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .foregroundStyle(notesFolder.isEmpty ? .secondary : .primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("選択…") {
+                        if let url = chooseFolder(startingAt: notesFolder) {
+                            notesFolder = url.path
+                        }
+                    }
+                    Button("解除") {
+                        notesFolder = ""
+                    }
+                }
+                TextEditor(text: $noteTemplate)
+                    .font(.system(size: 11, design: .monospaced))
+                    .frame(height: 200)
+                if noteTemplate.isEmpty {
+                    Text(NoteTemplate.default)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack {
+                    Button("初期値に戻す") {
+                        noteTemplate = ""
+                    }
+                    Spacer()
+                }
+                Text("プレースホルダ: {{見出し}} {{読み}} {{辞書}} {{本文}} {{引用}} {{日付}}")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("検索履歴") {
                 if history.items.isEmpty {
                     Text("履歴はありません")
@@ -676,7 +910,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440, height: 420)
+        .frame(width: 440, height: 640)
     }
 }
 
@@ -1260,6 +1494,8 @@ struct ContentView: View {
     @AppStorage("paper") private var paper = "default"
     @AppStorage("readingMode") private var readingMode = false
     @AppStorage("citationFormat") private var citationFormat = "markdown"
+    @AppStorage("notesFolder") private var notesFolder = ""
+    @AppStorage("noteTemplate") private var noteTemplate = ""
     @Environment(\.colorScheme) private var colorScheme
 
     private var preferredScheme: ColorScheme? {
@@ -1316,21 +1552,12 @@ struct ContentView: View {
 
     /// Collapse dictionary-specific heading shapes (e.g. `みんしゅ‐しゅぎ【民主主義】`) to the headword.
     private func normalizedHeading(_ h: String) -> String {
-        var s = cleanHeading(h)
-        if let a = s.firstIndex(of: "【"), let b = s.lastIndex(of: "】"), a < b {
-            s = String(s[s.index(after: a)..<b])
-        }
-        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+        NoteWriter.normalizedHeading(h)
     }
 
     /// Strip dictionary markup decoration (◆ → ¶ etc.) from a displayed heading.
     private func cleanHeading(_ h: String) -> String {
-        var s = h.trimmingCharacters(in: .whitespacesAndNewlines)
-        let junk: Set<Character> = ["◆","◇","■","□","▲","△","▼","▽","●","○","◎","◯","★","☆",
-                                    "※","＊","*","→","←","↑","↓","¶","§","＃","#","・","･"]
-        while let f = s.first, junk.contains(f) || f == " " || f == "　" { s.removeFirst() }
-        while let l = s.last, junk.contains(l) || l == " " || l == "　" { s.removeLast() }
-        return s
+        NoteWriter.cleanHeading(h)
     }
 
     /// 0 = the dictionary chosen in the toolbar, then a short preference list, then the rest.
@@ -1411,6 +1638,11 @@ struct ContentView: View {
                 copyCitation(hit)
                 return true
             }
+            if chars == "n" {
+                guard let hit = currentHit else { return false }
+                saveNote(for: hit)
+                return true
+            }
         }
 
         if flags == [.command] {
@@ -1450,11 +1682,7 @@ struct ContentView: View {
     }
 
     private func plainBody(for hit: Hit) -> String {
-        let joined = hit.segments.compactMap { segment -> String? in
-            if case .text(let value) = segment { return value }
-            return nil
-        }.joined()
-        return DictModel.stripGaijiMarkers(joined)
+        NoteWriter.plainBody(for: hit)
     }
 
     private func copyToPasteboard(_ text: String) {
@@ -1505,6 +1733,31 @@ struct ContentView: View {
     private func copyBody(_ hit: Hit) {
         copyToPasteboard(plainBody(for: hit))
         showToast("コピーしました")
+    }
+
+    private func saveNote(for hit: Hit) {
+        let folderPath: String
+        if notesFolder.isEmpty {
+            guard let url = chooseFolder(startingAt: notesFolder) else { return }
+            notesFolder = url.path
+            folderPath = url.path
+        } else {
+            folderPath = notesFolder
+        }
+        let folderURL = URL(fileURLWithPath: folderPath, isDirectory: true)
+        let template = noteTemplate.isEmpty ? NoteTemplate.default : noteTemplate
+        let work = Task.detached(priority: .userInitiated) {
+            NoteWriter.save(hit: hit, to: folderURL, template: template)
+        }
+        Task { @MainActor in
+            let result = await work.value
+            switch result {
+            case .success(let url):
+                showToast("ノートに保存しました: \(url.lastPathComponent)")
+            case .failure(let error):
+                showToast("保存できません: \(error.localizedDescription)")
+            }
+        }
     }
 
     private func chipToggle(_ title: String, isOn: Binding<Bool>, disabled: Bool = false, palette p: DSPalette) -> some View {
@@ -1975,6 +2228,9 @@ struct ContentView: View {
         HStack(spacing: DS.sp8) {
             citationControls(hit, palette: p)
             favoritePill(hit, palette: p)
+            PillButton(title: "ノート", primary: false, palette: p) {
+                saveNote(for: hit)
+            }
             Spacer(minLength: 0)
         }
         .padding(.top, DS.sp16)
