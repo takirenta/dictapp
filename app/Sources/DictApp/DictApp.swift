@@ -74,6 +74,13 @@ added: {{日付}}
 {{引用}}
 """
 
+    static let obsidianPreset = `default`
+
+    static let logseqPreset = """
+- ## {{見出し}}（{{辞書}}）
+  - {{本文}}
+"""
+
     static func expand(_ template: String, hit: Hit) -> String {
         let values: [(String, String)] = [
             ("{{見出し}}", NoteWriter.normalizedHeading(hit.heading)),
@@ -1010,12 +1017,14 @@ private func chooseFolder(startingAt path: String) -> URL? {
 
 struct SettingsView: View {
     @AppStorage("fontSize") private var fontSize: Double = 13
+    @AppStorage("lineHeight") private var lineHeight: Double = 1.65
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("paper") private var paper = "default"
     @AppStorage("readingMode") private var readingMode = false
     @AppStorage("citationFormat") private var citationFormat = "markdown"
     @AppStorage("notesFolder") private var notesFolder = ""
     @AppStorage("noteTemplate") private var noteTemplate = ""
+    @State private var presetChoice = "default"
     @StateObject private var history = SearchHistoryStore.shared
 
     var body: some View {
@@ -1025,6 +1034,13 @@ struct SettingsView: View {
                     Text("文字サイズ")
                     Slider(value: $fontSize, in: 12...24, step: 1)
                     Text("\(Int(fontSize)) pt")
+                        .monospacedDigit()
+                        .frame(width: 48, alignment: .trailing)
+                }
+                HStack(spacing: 12) {
+                    Text("行間")
+                    Slider(value: $lineHeight, in: 1.4...2.0, step: 0.05)
+                    Text(String(format: "%.2f", lineHeight))
                         .monospacedDigit()
                         .frame(width: 48, alignment: .trailing)
                 }
@@ -1061,6 +1077,21 @@ struct SettingsView: View {
                     }
                     Button("解除") {
                         notesFolder = ""
+                    }
+                }
+                Picker("テンプレートのプリセット", selection: $presetChoice) {
+                    Text("標準（このアプリ）").tag("default")
+                    Text("Obsidian").tag("obsidian")
+                    Text("Logseq").tag("logseq")
+                }
+                .onChange(of: presetChoice) { choice in
+                    switch choice {
+                    case "obsidian":
+                        noteTemplate = NoteTemplate.obsidianPreset
+                    case "logseq":
+                        noteTemplate = NoteTemplate.logseqPreset
+                    default:
+                        noteTemplate = ""
                     }
                 }
                 TextEditor(text: $noteTemplate)
@@ -1721,6 +1752,7 @@ struct ContentView: View {
     @State private var toastSerial = 0
 
     @AppStorage("fontSize") private var fontSize: Double = 13
+    @AppStorage("lineHeight") private var lineHeight: Double = 1.65
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("paper") private var paper = "default"
     @AppStorage("readingMode") private var readingMode = false
@@ -1886,6 +1918,20 @@ struct ContentView: View {
                 guard let hit = currentHit else { return false }
                 toggleFavorite(hit)
                 return true
+            }
+            if !editingText {
+                if chars == "+" || chars == "=" {
+                    fontSize = min(24, max(12, fontSize + 1))
+                    return true
+                }
+                if chars == "-" {
+                    fontSize = min(24, max(12, fontSize - 1))
+                    return true
+                }
+                if chars == "0" {
+                    fontSize = 13
+                    return true
+                }
             }
             if chars.count == 1, let digit = Int(chars), digit >= 1, digit <= 9 {
                 guard let candidate = currentCandidate,
@@ -2530,9 +2576,9 @@ struct ContentView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, DS.sp8)
                 renderedText(hit.segments)
-                    .font(.system(size: readingMode ? 15 : fontSize))
+                    .font(.system(size: readingMode ? max(fontSize, 15) : fontSize))
                     .foregroundStyle(p.text)
-                    .lineSpacing(readingMode ? fontSize * 0.85 : fontSize * 0.65)
+                    .lineSpacing(fontSize * ((readingMode ? lineHeight + 0.2 : lineHeight) - 1.0))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, DS.sp24)
