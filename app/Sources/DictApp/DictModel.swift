@@ -3,8 +3,15 @@ import Combine
 import AppKit
 import CEBP
 
+enum CandidateSort: String {
+    case standard
+    case kana
+}
+
 @MainActor
 final class DictModel: ObservableObject {
+    static let shared = DictModel()
+
     @Published var query = "民主主義" {
         didSet { scheduleSearch() }
     }
@@ -27,16 +34,86 @@ final class DictModel: ObservableObject {
     @Published var subbookIndex = 0
     @Published var subbookTitles: [String] = []
     @Published var hits: [Hit] = []
+    @Published var candidates: [Candidate] = []
     @Published var status = ""
     @Published var isIndexing = false
+    @Published var ftBatchActive = false
+    @Published var ftBatchDone = 0
+    @Published var ftBatchTotal = 0
+    @Published var ftBatchCurrent = ""
+    @Published var ftBatchSummary = ""
     @Published var folder = NSHomeDirectory() + "/Dictionaries/epwing"
 
     private var initialized = false
     private var searchTask: Task<Void, Never>?
+    private var lastHits: [Hit] = []
 
     /// libeb is not safe for concurrent use across books; serialize every libeb call.
     nonisolated static let ebLock = NSLock()
     private var searchGeneration = 0
+
+    var candidateSort: CandidateSort {
+        CandidateSort(rawValue: UserDefaults.standard.string(forKey: "candidateSort") ?? "") ?? .standard
+    }
+
+    private func setHits(_ newHits: [Hit]) {
+        lastHits = newHits
+        hits = newHits
+        rebuildCandidates()
+    }
+
+    func rebuildCandidates() {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var order: [String] = []
+        var groups: [String: [Hit]] = [:]
+        for hit in lastHits {
+            let key = NoteWriter.normalizedHeading(hit.heading)
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(hit)
+        }
+        let indexed = order.enumerated().map { index, heading in
+            (candidate: Candidate(heading: heading, hits: groups[heading] ?? []), index: index)
+        }
+        switch candidateSort {
+        case .standard:
+            let sorted = indexed.sorted { lhs, rhs in
+                let lhsExact = lhs.candidate.heading == trimmed
+                let rhsExact = rhs.candidate.heading == trimmed
+                if lhsExact != rhsExact { return lhsExact }
+                if lhs.candidate.heading != rhs.candidate.heading {
+                    return lhs.candidate.heading < rhs.candidate.heading
+                }
+                return lhs.index < rhs.index
+            }
+            candidates = sorted.map { entry in
+                Candidate(heading: entry.candidate.heading,
+                          hits: entry.candidate.hits.sorted { dictRank($0.dictTitle) < dictRank($1.dictTitle) })
+            }
+        case .kana:
+            let sorted = indexed.sorted { lhs, rhs in
+                let cmp = lhs.candidate.heading.localizedStandardCompare(rhs.candidate.heading)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                return lhs.index < rhs.index
+            }
+            candidates = sorted.map { entry in
+                Candidate(heading: entry.candidate.heading, hits: entry.candidate.hits)
+            }
+        }
+    }
+
+    /// 0 = the dictionary chosen in the toolbar, then a short preference list, then the rest.
+    private func dictRank(_ title: String) -> Int {
+        let currentTitle: String
+        if let path = selected, let d = dicts.first(where: { $0.path == path }) {
+            currentTitle = d.title
+        } else {
+            currentTitle = "辞書を選択"
+        }
+        if title == currentTitle { return 0 }
+        let prefs = ["広辞苑", "大辞林", "大辞泉", "明鏡", "新辞林", "新明解"]
+        for (i, key) in prefs.enumerated() where title.contains(key) { return i + 1 }
+        return prefs.count + 1
+    }
 
     func scheduleSearch() {
         searchTask?.cancel()
@@ -153,13 +230,13 @@ final class DictModel: ObservableObject {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         searchGeneration &+= 1
         let gen = searchGeneration
-        guard !q.isEmpty else { hits = []; status = ""; return }
+        guard !q.isEmpty else { setHits([]); status = ""; return }
         SearchHistoryStore.shared.record(q)
         let t0 = Date()
         if fullText {
-            guard let path = selected else { hits = []; status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
+            guard let path = selected else { setHits([]); status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
             if path.hasSuffix(".mdx") {
-                hits = []
+                setHits([])
                 status = "全文検索は EPWING 辞書のみ対応です"
                 SearchHistoryStore.shared.setCount(0, for: q)
                 return
@@ -167,7 +244,7 @@ final class DictModel: ObservableObject {
             let title = dicts.first(where: { $0.path == path })?.title ?? ""
             let dbURL = Self.fullTextIndexURL(for: path)
             if !FileManager.default.fileExists(atPath: dbURL.path) {
-                hits = []
+                setHits([])
                 status = "全文索引は未作成（ツールバーから作成）"
                 SearchHistoryStore.shared.setCount(0, for: q)
                 return
@@ -179,7 +256,7 @@ final class DictModel: ObservableObject {
             Task { @MainActor [weak self] in
                 let result = await work.value
                 guard let self, self.searchGeneration == gen else { return }
-                self.hits = result
+                self.setHits(result)
                 SearchHistoryStore.shared.setCount(result.count, for: q)
                 let suffix = self.subbookIndex != 0 ? "全文・先頭サブブック" : "全文"
                 self.status = "\(result.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)（\(suffix)）"
@@ -188,7 +265,7 @@ final class DictModel: ObservableObject {
         }
         if searchAll {
             let list = dicts
-            guard !list.isEmpty else { hits = []; status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
+            guard !list.isEmpty else { setHits([]); status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
             let meth = Int32(method)
             let work = Task.detached(priority: .userInitiated) {
                 Self.searchAllBooks(dicts: list, query: q, method: meth)
@@ -196,17 +273,17 @@ final class DictModel: ObservableObject {
             Task { @MainActor [weak self] in
                 let result = await work.value
                 guard let self, self.searchGeneration == gen else { return }
-                self.hits = result.hits
+                self.setHits(result.hits)
                 SearchHistoryStore.shared.setCount(result.hits.count, for: q)
                 self.status = "\(result.hits.count) 件 / \(result.booksWithHits) 冊 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒"
             }
             return
         }
-        guard let path = selected else { hits = []; status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
+        guard let path = selected else { setHits([]); status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
         let title = dicts.first(where: { $0.path == path })?.title ?? ""
         if path.hasSuffix(".mdx") {
             if fullText {
-                hits = []
+                setHits([])
                 status = "全文検索は EPWING 辞書のみ対応です"
                 SearchHistoryStore.shared.setCount(0, for: q)
                 return
@@ -218,7 +295,7 @@ final class DictModel: ObservableObject {
             Task { @MainActor [weak self] in
                 let result = await work.value
                 guard let self, self.searchGeneration == gen else { return }
-                self.hits = result
+                self.setHits(result)
                 SearchHistoryStore.shared.setCount(result.count, for: q)
                 self.status = "\(result.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)"
             }
@@ -226,9 +303,9 @@ final class DictModel: ObservableObject {
         }
         Self.ebLock.lock()
         defer { Self.ebLock.unlock() }
-        guard let h = book_open(path) else { hits = []; status = "開けません: \(path)"; SearchHistoryStore.shared.setCount(0, for: q); return }
+        guard let h = book_open(path) else { setHits([]); status = "開けません: \(path)"; SearchHistoryStore.shared.setCount(0, for: q); return }
         defer { book_close(h) }
-        guard book_select(h, Int32(subbookIndex)) == 0 else { hits = []; SearchHistoryStore.shared.setCount(0, for: q); return }
+        guard book_select(h, Int32(subbookIndex)) == 0 else { setHits([]); SearchHistoryStore.shared.setCount(0, for: q); return }
         let n = book_search(h, Int32(method), q, 30)
         var out: [Hit] = []
         if n > 0 {
@@ -248,7 +325,7 @@ final class DictModel: ObservableObject {
                                dictTitle: title))
             }
         }
-        hits = out
+        setHits(out)
         SearchHistoryStore.shared.setCount(out.count, for: q)
         let subbookSuffix: String
         if subbookIndex != 0, subbookTitles.indices.contains(subbookIndex) {
@@ -257,6 +334,82 @@ final class DictModel: ObservableObject {
             subbookSuffix = ""
         }
         status = "\(out.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)\(subbookSuffix)"
+    }
+
+    /// Build full-text indexes for every EPWING dictionary that doesn't have one yet.
+    func buildFullTextIndexesForAll() {
+        guard !ftBatchActive else { return }
+        let pending: [(path: String, title: String, dbPath: String)] = dicts
+            .filter { !$0.isMDict }
+            .compactMap { d in
+                let url = Self.fullTextIndexURL(for: d.path)
+                guard !FileManager.default.fileExists(atPath: url.path) else { return nil }
+                return (d.path, d.title, url.path)
+            }
+        ftBatchDone = 0
+        ftBatchTotal = pending.count
+        ftBatchCurrent = ""
+        ftBatchSummary = ""
+        guard let first = pending.first else {
+            ftBatchActive = false
+            status = "全文索引を作成: 0 件"
+            ftBatchSummary = "0 件作成（すべて作成済み）"
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(
+                at: URL(fileURLWithPath: first.dbPath).deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+        } catch {
+            status = "索引の作成に失敗: \(error.localizedDescription)"
+            ftBatchSummary = "失敗: \(error.localizedDescription)"
+            return
+        }
+        ftBatchActive = true
+        status = "全文索引を作成中…"
+        let work = Task.detached(priority: .userInitiated) { [weak self] () -> (built: Int, failures: [String], cancelled: Bool) in
+            var built = 0
+            var failures: [String] = []
+            var cancelled = false
+            for (i, item) in pending.enumerated() {
+                let stillActive = await MainActor.run { self?.ftBatchActive ?? false }
+                if !stillActive {
+                    cancelled = true
+                    break
+                }
+                await MainActor.run { self?.ftBatchCurrent = item.title }
+                let result = Self.buildFullTextIndexSync(bookPath: item.path, dbPath: item.dbPath)
+                switch result {
+                case .success:
+                    built += 1
+                case .failure(let message):
+                    failures.append("\(item.title): \(message)")
+                }
+                await MainActor.run { self?.ftBatchDone = i + 1 }
+            }
+            return (built, failures, cancelled)
+        }
+        Task { @MainActor [weak self] in
+            let result = await work.value
+            guard let self else { return }
+            self.ftBatchActive = false
+            self.ftBatchCurrent = ""
+            if result.cancelled {
+                self.status = "全文索引を作成: \(result.built) 件（中止）"
+                self.ftBatchSummary = "\(result.built) 件作成（中止）"
+            } else if result.failures.isEmpty {
+                self.status = "全文索引を作成: \(result.built) 件"
+                self.ftBatchSummary = "\(result.built) 件作成"
+            } else {
+                self.status = "全文索引を作成: \(result.built) 件（失敗 \(result.failures.count) 件）"
+                self.ftBatchSummary = "\(result.built) 件作成（失敗 \(result.failures.count) 件）"
+            }
+        }
+    }
+
+    func cancelFullTextBatch() {
+        ftBatchActive = false
     }
 
     /// Build the selected dictionary's full-text index off the main thread.

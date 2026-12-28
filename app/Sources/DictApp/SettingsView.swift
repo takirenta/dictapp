@@ -45,6 +45,7 @@ struct SettingsView: View {
     @AppStorage("noteTemplate") private var noteTemplate = ""
     @State private var presetChoice = "default"
     @StateObject private var history = SearchHistoryStore.shared
+    @ObservedObject private var model = DictModel.shared
 
     var body: some View {
         let vaults = ObsidianVaults.detect()
@@ -151,6 +152,31 @@ struct SettingsView: View {
                 Text("プレースホルダ: {{見出し}} {{リンク}} {{読み}} {{辞書}} {{本文}} {{引用}} {{日付}}")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+            Section("検索") {
+                HStack(spacing: 8) {
+                    Button("全文索引をすべて作成") {
+                        if model.dicts.isEmpty { model.scan() }
+                        model.buildFullTextIndexesForAll()
+                    }
+                    .disabled(model.ftBatchActive)
+                    if model.ftBatchActive {
+                        Button("中止") {
+                            model.cancelFullTextBatch()
+                        }
+                    }
+                }
+                if model.ftBatchActive {
+                    Text("索引作成中: \(model.ftBatchDone) / \(model.ftBatchTotal)（\(model.ftBatchCurrent)）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                } else if !model.ftBatchSummary.isEmpty {
+                    Text(model.ftBatchSummary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Section("検索履歴") {
                 if history.items.isEmpty {

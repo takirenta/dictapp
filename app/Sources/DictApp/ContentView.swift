@@ -48,7 +48,7 @@ private enum FavoritesExportKind {
 }
 
 struct ContentView: View {
-    @StateObject private var model = DictModel()
+    @StateObject private var model = DictModel.shared
     @StateObject private var history = SearchHistoryStore.shared
     @StateObject private var favorites = FavoritesStore.shared
     @State private var leftTab: LeftTab = .candidates
@@ -72,6 +72,7 @@ struct ContentView: View {
     @AppStorage("citationFormat") private var citationFormat = "markdown"
     @AppStorage("notesFolder") private var notesFolder = ""
     @AppStorage("noteTemplate") private var noteTemplate = ""
+    @AppStorage("candidateSort") private var candidateSort: CandidateSort = .standard
     @Environment(\.colorScheme) private var colorScheme
 
     private var preferredScheme: ColorScheme? {
@@ -100,30 +101,7 @@ struct ContentView: View {
     }
 
     private var candidates: [Candidate] {
-        let trimmed = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        var order: [String] = []
-        var groups: [String: [Hit]] = [:]
-        for hit in model.hits {
-            let key = normalizedHeading(hit.heading)
-            if groups[key] == nil { order.append(key) }
-            groups[key, default: []].append(hit)
-        }
-        var indexed = order.enumerated().map { index, heading in
-            (candidate: Candidate(heading: heading, hits: groups[heading] ?? []), index: index)
-        }
-        indexed.sort { lhs, rhs in
-            let lhsExact = lhs.candidate.heading == trimmed
-            let rhsExact = rhs.candidate.heading == trimmed
-            if lhsExact != rhsExact { return lhsExact }
-            if lhs.candidate.heading != rhs.candidate.heading {
-                return lhs.candidate.heading < rhs.candidate.heading
-            }
-            return lhs.index < rhs.index
-        }
-        return indexed.map { entry in
-            Candidate(heading: entry.candidate.heading,
-                      hits: entry.candidate.hits.sorted { dictRank($0.dictTitle) < dictRank($1.dictTitle) })
-        }
+        model.candidates
     }
 
     /// Collapse dictionary-specific heading shapes (e.g. `みんしゅ‐しゅぎ【民主主義】`) to the headword.
@@ -134,14 +112,6 @@ struct ContentView: View {
     /// Strip dictionary markup decoration (◆ → ¶ etc.) from a displayed heading.
     private func cleanHeading(_ h: String) -> String {
         NoteWriter.cleanHeading(h)
-    }
-
-    /// 0 = the dictionary chosen in the toolbar, then a short preference list, then the rest.
-    private func dictRank(_ title: String) -> Int {
-        if title == currentDictTitle { return 0 }
-        let prefs = ["広辞苑", "大辞林", "大辞泉", "明鏡", "新辞林", "新明解"]
-        for (i, key) in prefs.enumerated() where title.contains(key) { return i + 1 }
-        return prefs.count + 1
     }
 
     private var currentCandidate: Candidate? {
@@ -579,14 +549,35 @@ struct ContentView: View {
         }
     }
 
+    private func sortMenu(_ p: DSPalette) -> some View {
+        Menu {
+            Button("既定順") { candidateSort = .standard }
+            Button("辞書順") { candidateSort = .kana }
+        } label: {
+            HStack(spacing: 3) {
+                Text(candidateSort == .kana ? "辞書順" : "既定順")
+                Image(systemName: "chevron.down")
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(p.text3)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
     private func candidatesContent(_ p: DSPalette) -> some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.status)
-                    .font(.system(size: DS.caption))
-                    .foregroundStyle(p.text3)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                HStack(spacing: DS.sp8) {
+                    Text(model.status)
+                        .font(.system(size: DS.caption))
+                        .foregroundStyle(p.text3)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    sortMenu(p)
+                    Spacer(minLength: 0)
+                }
                 Text("↑↓ 候補 ・ ←→ 辞書 ・ ⌘C コピー ・ ⌘D お気に入り")
                     .font(.system(size: 10))
                     .foregroundStyle(p.text3.opacity(0.8))
@@ -1125,6 +1116,9 @@ struct ContentView: View {
             model.scan()
             model.search()
             syncSelection()
+        }
+        .onChange(of: candidateSort) { _ in
+            model.rebuildCandidates()
         }
         .onChange(of: model.query) { newValue in
             if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
