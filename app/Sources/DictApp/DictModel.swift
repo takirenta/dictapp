@@ -359,20 +359,21 @@ final class DictModel: ObservableObject {
         return nil
     }
 
-    /// Drop `[[G:...]]` markers and unwrap `[[R:...]]` (recursively), keeping only text.
+    /// Drop `[[G:...]]` / `[[I:...]]` markers and unwrap `[[R:...]]` (recursively), keeping only text.
     nonisolated static func plainFromMarkers(_ text: String) -> String {
         var out = ""
         var rest = text[...]
         while true {
             let g = rest.range(of: "[[G:")
+            let i = rest.range(of: "[[I:")
             let r = rest.range(of: "[[R:")
             let next: (Range<String.Index>, Bool)?
-            switch (g, r) {
-            case (let g?, let r?): next = g.lowerBound <= r.lowerBound ? (g, true) : (r, false)
-            case (let g?, nil): next = (g, true)
-            case (nil, let r?): next = (r, false)
-            case (nil, nil): next = nil
-            }
+            let candidates: [(Range<String.Index>, Bool)] = [
+                g.map { ($0, true) },
+                i.map { ($0, true) },
+                r.map { ($0, false) }
+            ].compactMap { $0 }
+            next = candidates.min { $0.0.lowerBound < $1.0.lowerBound }
             guard let (start, isGaiji) = next,
                   let closeStart = markerClose(rest, from: start.upperBound) else {
                 out += rest
@@ -383,6 +384,46 @@ final class DictModel: ObservableObject {
                 out += plainFromMarkers(String(rest[start.upperBound..<closeStart]))
             }
             rest = rest[rest.index(closeStart, offsetBy: 2)...]
+        }
+        return out
+    }
+
+    /// Convert an MDict body string containing `[[I:<src>]]` markers into text and image segments.
+    nonisolated static func mdictSegments(body: String, mdxPath: String) -> [Segment] {
+        var out: [Segment] = []
+        var rest = body[...]
+        var imageCount = 0
+        while true {
+            guard let start = rest.range(of: "[[I:") else {
+                if rest.startIndex < rest.endIndex {
+                    out.append(.text(String(rest)))
+                }
+                break
+            }
+            if start.lowerBound > rest.startIndex {
+                out.append(.text(String(rest[rest.startIndex..<start.lowerBound])))
+            }
+            let afterOpen = start.upperBound
+            guard let close = rest[afterOpen...].range(of: "]]") else {
+                // Unterminated marker: drop the remainder as a marker.
+                break
+            }
+            let src = String(rest[afterOpen..<close.lowerBound])
+            if imageCount < 12 {
+                var buf = [CChar](repeating: 0, count: 8 << 20)
+                let n = mdxPath.withCString { mdxC in
+                    src.withCString { srcC in
+                        buf.withUnsafeMutableBufferPointer { p in
+                            mdict_resource_c(mdxC, srcC, p.baseAddress, Int32(p.count))
+                        }
+                    }
+                }
+                if n > 0 {
+                    out.append(.image(Data(bytes: buf, count: Int(n))))
+                    imageCount += 1
+                }
+            }
+            rest = rest[rest.index(close.upperBound, offsetBy: 0)...]
         }
         return out
     }
@@ -420,7 +461,7 @@ final class DictModel: ObservableObject {
         for line in text.split(separator: "\n") {
             let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 2 else { continue }
-            out.append(Hit(heading: parts[0], segments: [.text(parts[1])], dictTitle: title))
+            out.append(Hit(heading: parts[0], segments: mdictSegments(body: parts[1], mdxPath: path), dictTitle: title))
         }
         return out
     }

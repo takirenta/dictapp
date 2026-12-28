@@ -20,6 +20,7 @@ int ft_build_c(const char *book_path, const char *db_path, char *err, int errsz)
 int ft_search_c(const char *db_path, const char *query, int limit, char *out, int outsz);
 int mdict_search_c(const char *mdx_path, const char *query, int method, int limit, char *out, int outsz);
 int mdict_scan_c(const char *root, char *out, int outsz);
+int mdict_resource_c(const char *mdx_path, const char *res_name, char *out, int outsz);
 
 #ifdef __cplusplus
 }
