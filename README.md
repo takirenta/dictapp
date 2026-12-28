@@ -6,19 +6,19 @@ EPWING 辞書ビューアの新しい macOS アプリです。UI は SwiftUI、E
 
 ライト:
 
-![ライト](docs/screenshots/v10-light.png)
+![ライト](docs/screenshots/v11-light.png)
 
 ダーク:
 
-![ダーク](docs/screenshots/v10-dark.png)
+![ダーク](docs/screenshots/v11-dark.png)
 
 本文の配色「セピア」:
 
-![セピア](docs/screenshots/v10-sepia.png)
+![セピア](docs/screenshots/v11-sepia.png)
 
 呼び出しパレット (`⌃⌥K`):
 
-![呼び出しパレット](docs/screenshots/v10-palette.png)
+![呼び出しパレット](docs/screenshots/v11-palette.png)
 
 ## 現状の機能
 
@@ -29,6 +29,11 @@ EPWING 辞書ビューアの新しい macOS アプリです。UI は SwiftUI、E
 - 0 件のとき: 「前方一致で探す」「全文検索で探す」「もしかして（編集距離 1〜2 の見出し候補）」を提示します。
 - 全文検索: 検索バーの「全文」で、選択中の辞書の本文を対象にした全文検索。初回はツールバーの「全文索引を作成」で索引（SQLite FTS5）を作成します。
 - 左ペインの 3 タブ: **候補**（検索結果）／**★お気に入り**（☆ で登録・絞り込み・削除、クリックで再検索）／**履歴**（直近 50 件、件数と日時つき、クリックで再検索、削除）。入力欄が空のときは履歴を表示します。
+- 本文の検索語ハイライト: 語釈の中の一致箇所もアクセント色で強調。
+- 候補の並び順: 候補タブ右上のメニューで「既定順 / 辞書順」を切替。
+- 全文索引の一括作成: 設定 → 検索 から、索引のない EPWING 辞書すべてを順に作成（進捗と中止ボタン付き）。
+- MDict の画像: 本文中の画像（MDD 資源）をインライン表示（図版のある辞書のみ）。
+- Obsidian vault の自動検出: 設定 → ノート で vault 一覧から保存先を選べる。テンプレートの `{{リンク}}` は `[[見出し]]` に展開。
 - 検索語のハイライト: 候補リストと見出しで、検索語に一致した部分をアクセント色で強調します。
 - URLスキーム: `dictapp://search?q=<語>` で外部（Obsidian・Raycast・スクリプト）から検索を起動できます。
 - 呼び出しパレット: `⌃⌥K`（どこからでも）でパレットが開き、全辞書を横断検索。`↑↓` 候補、`←→` 辞書、`⏎` コピー、`esc` 閉じる。メニューバーに常駐します。
@@ -76,7 +81,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release
 
 このコマンドはバンドル化されていない実行ファイル `app/.build/release/DictApp` を生成します。
 
-DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-1.0.1-alpha.dmg` を生成します。
+DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-1.1.0-alpha.dmg` を生成します。
 
 ```sh
 bash scripts/make_dmg.sh
