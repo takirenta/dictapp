@@ -1,0 +1,53 @@
+# Task: Obsidian vault detection + `{{リンク}}` wikilink placeholder
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/SettingsView.swift`,
+`app/Sources/DictApp/NoteWriter.swift`. Do NOT touch other files.
+
+## Context
+- macOS 13+ SwiftUI app (files already split). Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- `SettingsView` ノート section: `notesFolder` (bookmarked folder path string), `noteTemplate` TextEditor,
+  preset picker (標準/Obsidian/Logseq). `NoteTemplate` in `NoteWriter.swift` has `default`,
+  `obsidianPreset`, `logseqPreset`, and placeholder replacement for `{{見出し}} {{読み}} {{辞書}} {{本文}} {{引用}} {{日付}}`.
+- Obsidian stores its vault registry at `~/Library/Application Support/obsidian/obsidian.json`:
+  `{"vaults":{"<16-hex id>":{"path":"/Users/x/vault","ts":1690000000,"open":true, ...}, ...}, "locale":"ja"}`.
+
+## Requirements
+
+### 1. Vault detection (SettingsView.swift)
+- Add a helper `ObsidianVaults.detect() -> [(name: String, path: String)]` (can live in SettingsView.swift):
+  read `~/Library/Application Support/obsidian/obsidian.json`, parse JSON (`JSONSerialization`), collect
+  `vaults.*.path`, filter entries where the folder exists, name = last path component, sort by name.
+- In the ノート section, if `!detect().isEmpty`: show a small `Menu` "Obsidian vault から選ぶ" listing the vaults
+  (caption 11, hairline border, radius 999). Choosing one sets `notesFolder = path` (same as the folder picker
+  does — check how the existing folder picker sets/persists it and reuse that path; if it also writes a
+  bookmark/security-scoped data, reuse).
+- If detection finds nothing, show nothing extra (avoid clutter).
+
+### 2. `{{リンク}}` placeholder (NoteWriter.swift)
+- Add `{{リンク}}` → `"[[<見出し>]]"` (the raw heading used in the note, WITHOUT `[[ ]]` of course escaped —
+  just wrap it: `"[" + "[" + heading + "]" + "]"`).
+- Register it in the placeholder replacement used by both note creation and section replacement.
+- Update `obsidianPreset`: use `{{リンク}}` in the heading line instead of `{{見出し}}`? Keep the template
+  readable: e.g.
+  ```
+  ---
+  tags: [辞書]
+  ---
+  # {{見出し}}
+
+  ## {{辞書}}
+
+  {{引用}}
+  ```
+  → change the `# {{見出し}}` line to `# {{見出し}}` plus a separate `関連: {{リンク}}`? Simpler: keep
+  `obsidianPreset` = default but append a line `関連: {{リンク}}` after the heading. Keep `default` unchanged.
+- Document the new placeholder in the placeholder hint text inside SettingsView (the caption that lists placeholders).
+
+## Constraints
+- macOS 13 APIs only. No new deps. Don't change other sections.
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build    # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: Obsidian vault detection, {{リンク}} wikilink placeholder"`.
+Report: diff stat, build tail, commit hash, deviations.

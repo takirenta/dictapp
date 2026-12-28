@@ -1,0 +1,37 @@
+# Task: highlight the search term inside the reader body text
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/ContentView.swift`.
+Do NOT touch other files.
+
+## Context
+- macOS 13+ SwiftUI app. Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- `ContentView.swift` top: `private func renderedText(_ segments: [Segment]) -> Text` concatenates
+  `.text/.ref` as `Text(str)` and `.image` as 14pt inline `Text(Image(nsImage:))`.
+- `DesignSystem.swift` has `func highlighted(_ text: String, query: String, base: Color, highlight: Color) -> AttributedString`
+  (colors matches of `query`, case/diacritic-insensitive, accent color + 18% background).
+- The reader body is rendered inside `readerContent(...)` using `renderedText(hit.segments)` (search that call).
+  The current query is available as `model.query` (trim it).
+- Candidate list rows already highlight (CandidateRowView) — do NOT touch them.
+
+## Requirements
+1. Change `renderedText` to accept an optional highlight query and a palette:
+   ```swift
+   private func renderedText(_ segments: [Segment], query: String = "", highlight: Color? = nil, base: Color = .primary) -> Text
+   ```
+   - For `.text(str)` / `.ref(str)`: if `!query.isEmpty` and `highlight != nil` → `Text(highlighted(str, query: query, base: base, highlight: highlight!))`
+     else `Text(str)`.
+   - `.image` unchanged.
+   - Note: AttributedString(text) carries only the color attribute — the ambient `.font()` and `.lineSpacing()` still apply.
+2. At the reader body call site, pass `query: model.query.trimmingCharacters(in: .whitespacesAndNewlines)`,
+   `highlight: p.accent`, `base: p.text` (use whatever palette variable name is in scope).
+3. Do not highlight when the query is empty or when the body is from a full-text search? (full-text also fine).
+4. Keep the reader heading highlight as-is (already highlighted in heading).
+
+## Constraints
+- No visual/layout changes beyond the inline highlight. No new deps.
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: highlight the query inside reader body"`.
+Report: diff stat, build tail, commit hash, deviations.

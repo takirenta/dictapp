@@ -1,0 +1,42 @@
+# Task: render MDict images inline (Swift side): parse `[[I:...]]` and fetch MDD resources
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/DictModel.swift` and
+`app/Sources/CEBP/include/cebp.h`. Do NOT touch core/, ContentView.swift, other Swift files.
+
+## Context
+- Core now (after the merged core change) writes MDict image references into search output as ASCII markers
+  `[[I:<src>]]` inside the body text, and exposes:
+  ```c
+  int mdict_resource_c(const char *mdx_path, const char *res_name, char *out, int outsz);
+      // returns byte count (>0) and fills out (binary; outsz must be >= bytes+1), or -1 on error
+  ```
+- `DictModel.searchMDictFile(path:query:method:limit:title:)` builds
+  `Hit(heading: parts[0], segments: [.text(parts[1])], dictTitle: title)` from `heading\tbody` lines.
+- `Segment` has `.text(String)`, `.ref(String)`, `.image(Data)`; the reader already renders `.image(Data)`
+  (14pt inline NSImage) — gaiji uses it (resized to 14pt; for MDict images we may want bigger — see below).
+- `DictModel.markerClose` / `plainFromMarkers` helpers exist for `[[G:]]`/`[[R:]]` markers.
+- `NoteWriter.plainBody` / `stripGaijiMarkers` are used for notes/citations: `[[I:...]]` should NOT leak into
+  plain text outputs → `plainFromMarkers` must drop `[[I:...]]` markers as well.
+
+## Requirements
+1. `cebp.h`: add the prototype above.
+2. `DictModel`: add a helper that converts an MDict body string into `[Segment]`:
+   ```swift
+   nonisolated static func mdictSegments(body: String, mdxPath: String) -> [Segment]
+   ```
+   - scan for `[[I:` … `]]` (nesting not needed); text between markers → `.text`;
+   - for each marker: call `mdict_resource_c(mdxPath, src, buf, 8<<20)`; if n > 0 → `.image(Data(bytes: buf, count: n))`;
+     else → drop the marker (no text);
+   - cap the number of images per hit at 12 to keep memory sane.
+3. `searchMDictFile` uses `mdictSegments(body: parts[1], mdxPath: path)` instead of a single `.text`.
+4. `plainFromMarkers`/`stripGaijiMarkers`: treat `[[I:` like `[[G:` (drop the marker entirely).
+5. Reader image size: `renderedText` in ContentView sizes every `.image` to 14x14pt (good for gaiji). We want
+   MDict images bigger — but ContentView is NOT yours. Instead add an optional convention: prepend nothing; leave
+   sizing to the reader for now (the image will show at 14pt; acceptable for this step). (No action.)
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: MDict inline images from MDD resources"`.
+Report: diff stat, build tail, commit hash, deviations.

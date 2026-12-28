@@ -1,0 +1,55 @@
+# Task: candidate sort toggle + batch full-text index builder (all EPWING dicts)
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/DictModel.swift`,
+`app/Sources/DictApp/SettingsView.swift`, `app/Sources/DictApp/ContentView.swift`.
+Do NOT touch other files.
+
+## Context
+- macOS 13+ SwiftUI app, files split (DictModel.swift, SettingsView.swift, ContentView.swift, ...).
+  Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- `DictModel`: `@Published var candidates: [Candidate]` (grouped from hits), `@Published var hits: [Hit]`,
+  `@Published var dicts: [DictInfo]`, `@AppStorage("fullText")`, status/isIndexing, `searchNow()`,
+  `DictModel.fullTextIndexURL(for:)`, `DictModel.buildFullTextIndexSync(bookPath:dbPath:)`,
+  `DictModel.ebLock` (NSLock; libeb is NOT thread safe), `DictInfo.isMDict`.
+- `SettingsView` 検索 section: has the 全文検索 / 索引作成 UI bits (read it).
+- `ContentView` 候補 tab header: `N 件 / M 冊 / X.XXX 秒` + hint row (read it).
+
+## Requirements
+
+### A. Candidate sort toggle (辞書順 / 既定)
+- Add `enum CandidateSort: String { case standard, kana }` (or a Bool `@AppStorage("sortKana")` — your choice).
+- In `DictModel`: keep the fetched hits in a private var (`lastHits`) and add `func rebuildCandidates()`
+  that re-groups `lastHits` into `candidates`, applying the current sort:
+  - `standard` (current behavior — do not change it);
+  - `kana`: candidates sorted ascending by `heading` (use `localizedStandardCompare` / `compare(.numeric, locale: ja)`),
+    and inside a candidate keep hits order.
+- Persist the choice with `@AppStorage("candidateSort")`; changing it re-sorts immediately (`rebuildCandidates()`).
+- UI in `ContentView` 候補 tab header: a tiny caption `Menu` (11pt, p.text3, chevron) labelled with the current mode
+  (`既定順` / `辞書順`) listing the two options. Place it right of the `N 件 / …` status text (keep the layout tight).
+
+### B. Batch full-text index builder
+- `DictModel`: add
+  - `@Published var ftBatchActive = false`
+  - `@Published var ftBatchDone = 0`, `@Published var ftBatchTotal = 0`
+  - `@Published var ftBatchCurrent = ""` (dict title)
+  - `func buildFullTextIndexesForAll()`: snapshot `dicts.filter { !$0.isMDict }`; compute for each the target
+    `fullTextIndexURL(for: path)`; skip those where the file already exists. Set total = remaining count,
+    ftBatchActive = true, done = 0. Then launch a `Task.detached` loop that, for each remaining dict, calls
+    `DictModel.buildFullTextIndexSync(bookPath:dbPath:)` (serial, it already takes `ebLock`) and updates the
+    counters on the main actor between books. Stop early if `ftBatchActive` becomes false (cancel button).
+    When finished: `ftBatchActive = false`, `status = "全文索引を作成: N 件"` (or failure note).
+  - `func cancelFullTextBatch()` sets ftBatchActive = false.
+- `SettingsView` 検索 section: add a row: button `全文索引をすべて作成` (disabled while `model.ftBatchActive`),
+  during the batch show `索引作成中: done / total（current）` plus a `中止` button. After done, show a
+  caption with how many were built. NOTE: SettingsView currently probably doesn't have the model — check how it
+  gets `DictModel` (it may create its own or receive one; if it creates its own instance, add a shared
+  `DictModel` reference via `@EnvironmentObject`/`@StateObject` in `DictApp.swift`? — you may NOT edit DictApp.swift!
+  In that case, put the batch UI in `ContentView` instead (e.g. in the 設定 popover/sheet if it exists there) or
+  use `DictModel.shared` pattern if one already exists. Choose the smallest workable integration and report it.)
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: candidate sort toggle, batch full-text indexing"`.
+Report: diff stat, build tail, commit hash, deviations (esp. where you put the batch UI and why).

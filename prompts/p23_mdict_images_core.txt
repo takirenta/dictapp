@@ -1,0 +1,46 @@
+# Task: MDict images — keep `<img src>` as `[[I:...]]` markers + expose MDD resources via C ABI
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `core/src/mdict.rs`, `core/src/lib.rs`, `core/API.md`,
+and add `core/src/bin/mdictres.rs`. Do NOT touch app/, scripts/, README, Cargo.toml.
+
+## Context
+- `core/src/mdict.rs`: `html_to_text(html: &str) -> String` converts MDict HTML to plain text (drops tags).
+  `search(path, query, method, limit) -> Result<Vec<(String,String)>, String>` uses a cached `Mdx`
+  (`opened(path)` → `Mdx<Reader<Mmap>, Index>`), calls `dictionary.lookup()/prefix()`.
+- wodix 0.1.0 provides MDD resources: `dict.resources().load(resource: &str) -> Result<Bytes>` (lazy mdds are
+  discovered next to the .mdx: `* .mdd`). `.mdd` files exist for every dict (e.g.
+  `~/Dictionaries/mdict_extracted/ブリタニカ国際大百科事典/ブリタニカ国際大百科事典.mdd`).
+- C ABI pattern in `core/src/lib.rs`: `mdict_search_c(mdx_path, query, method, limit, out, outsz)`.
+
+## Requirements
+1. `html_to_text`: when encountering `<img ...>` tags, DO NOT drop them: extract the `src` attribute value and
+   emit `[[I:<src>]]` in place (then skip the tag). src may be single- or double-quoted, and may contain query
+   strings — keep the raw src value. `<br>`, `<p>`, entities etc. behave as before.
+2. `pub fn resource(path: &str, name: &str) -> Result<Vec<u8>, String>`:
+   - get the cached Mdx for `path` (same process-wide cache as search — reuse `opened(path)`);
+   - try `dict.resources().load(candidate)` for these candidates in order: `name` as-is;
+     `name` with a single leading `/` or `\` stripped; `name` with `/` ↔ `\` swapped; lowercase variant;
+   - return the bytes of the first success; else Err("resource not found").
+3. C ABI in `core/src/lib.rs`:
+   ```c
+   int mdict_resource_c(const char *mdx_path, const char *res_name, char *out, int outsz);
+   ```
+   - copies the resource bytes into `out` (binary safe: NO NUL termination needed, but append a NUL if room),
+     returns the byte count, or -1 on error / buffer too small (`outsz` must be >= bytes + 1).
+   - Use `size_t`/`c_int` carefully. Document it in `core/API.md` with the exact semantics above.
+4. New bin `core/src/bin/mdictres.rs <mdx_path> <resource_name>`: prints "found N bytes, magic: <hex first 8>"
+   or "not found". (Optionally: if the 2nd arg is `--find`, search the first 20 hits of word "the" / "あ" for an
+   `[[I:...]]` marker and print the first src found.)
+5. Update `mdictprobe` output? Not needed. But verify that `mdict_search_c` bodies now contain `[[I:...]]` markers
+   where images exist (print a snippet showing one).
+
+## Verify (real runs)
+```
+cd core && cargo build --release
+./target/release/mdictprobe "<ブリタニカ mdx>" "ビル・ゲイツ" 0        # (or any word with an image; adjust)
+./target/release/mdictres "<ブリタニカ mdx>" "<the src name from the marker>"
+```
+Report the marker example + resource byte count + magic (must look like PNG/JPEG/GIF).
+
+Commit: `git add -A && git commit -m "core: MDict image markers + mdict_resource_c (MDD resources)"`.
+Report: diff stat, build tail, probe output, commit hash, deviations.

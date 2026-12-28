@@ -20,7 +20,15 @@ private func renderedText(
             }
         case .image(let data):
             if let img = NSImage(data: data) {
-                img.size = NSSize(width: 14, height: 14)
+                let natural = img.size
+                if natural.width <= 24 && natural.height <= 24 {
+                    img.size = NSSize(width: 14, height: 14)   // gaiji glyph
+                } else {
+                    // MDict figures: shrink to a readable inline width
+                    let maxW: CGFloat = 180
+                    let scale = maxW / max(natural.width, 1)
+                    img.size = NSSize(width: natural.width * min(1, scale), height: natural.height * min(1, scale))
+                }
                 t = t + Text(Image(nsImage: img))
             }
         }
@@ -869,7 +877,8 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: DS.sp8) {
                     dictTabs(candidate, palette: p)
-                    if model.subbookTitles.count > 1 {
+                    if model.subbookTitles.count > 1,
+                       hit.dictTitle == model.dicts.first(where: { $0.path == model.selected })?.title {
                         subbookRow(palette: p)
                     }
                 }
