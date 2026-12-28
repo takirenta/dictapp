@@ -1,0 +1,59 @@
+# Task: dictapp:// URL scheme + highlight the search term in the list/heading
+
+Repo (worktree root = cwd): dictapp. Edit ONLY: `app/Sources/DictApp/DictApp.swift` and `scripts/build_app.sh`.
+Do NOT touch core/, Package.swift, cebp.h, README.
+
+## Context
+- macOS 13+ SwiftUI single-file app. Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- `scripts/build_app.sh` assembles `build/DictApp.app/Contents/Info.plist` (heredoc). Read it and add CFBundleURLTypes.
+- `ContentView` holds `@StateObject private var model = DictModel()`; `model.setQueryAndSearch(_:)` sets the
+  query and searches immediately.
+- `CandidateRowView` renders: heading (13 semibold) + `N冊` badge + snippet (11, p.text3, 1 line).
+  Reader heading: `Text(cleanHeading(hit.heading))` in `readerContent(...)`. Palette colors: `p.text`, `p.accent`, etc.
+- `CandidateRowView` needs the current query passed in for highlighting (currently only takes candidate/selected/palette/onTap).
+
+## Requirements
+
+### 1. `dictapp://` URL scheme
+- `scripts/build_app.sh`: in the Info.plist add:
+  ```xml
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>local.hermes.dictapp.url</string>
+      <key>CFBundleURLSchemes</key><array><string>dictapp</string></array>
+    </dict>
+  </array>
+  ```
+- In `ContentView` add `.onOpenURL { url in ... }` handling:
+  - accept `dictapp://search?q=<query>` (host `search`), and also `dictapp://?q=...`;
+  - percent-decode via URLComponents `queryItems`;
+  - if `q` is non-empty → `model.setQueryAndSearch(q)` and bring the app to front
+    (`NSApp.activate(ignoringOtherApps: true)`, make the window key if needed).
+  - ignore anything else.
+
+### 2. Highlight the search term
+- Add a helper (same file):
+  ```swift
+  func highlighted(_ text: String, query: String, base: Color, highlight: Color) -> AttributedString
+  ```
+  - Trim query; if empty → return AttributedString(text) with base color.
+  - Find all case/diacritic-insensitive occurrences of query in text (non-overlapping, left to right).
+  - For each: set `.foregroundColor = highlight`, `.backgroundColor = highlight.opacity(0.18)`, `.font` weight bold? (optional: `.bold()` not available on AttributedString; skip bold).
+  - Everything else: `.foregroundColor = base`.
+- Use it in:
+  - `CandidateRowView` heading: `Text(highlighted(candidate.heading, query: query, base: p.text, highlight: p.accent))`
+  - `CandidateRowView` snippet: same, base p.text3, highlight p.accent.
+  - Reader heading: base p.text, highlight p.accent.
+- Pass the query down from ContentView (`model.query.trimmingCharacters(...)`) into CandidateRowView.
+
+## Constraints
+- macOS 13 APIs only. Don't break anything else (favorites/history tabs, keyboard, palette, etc.).
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build    # 0 errors
+bash scripts/build_app.sh    # Info.plist has CFBundleURLTypes (plutil -p | grep dictapp)
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: dictapp:// URL scheme, highlight search term"`.
+Report: diff stat, build tail, plutil grep result, commit hash, deviations.
