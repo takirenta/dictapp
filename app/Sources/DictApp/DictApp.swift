@@ -225,8 +225,10 @@ final class DictModel: ObservableObject {
                 tb.withUnsafeMutableBufferPointer { p in
                     _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
                 }
-                out.append(Hit(heading: String(cString: hb),
-                               segments: Self.segments(from: String(cString: tb), book: h),
+                let heading = String(cString: hb)
+                let body = Self.stripLeadingHeading(String(cString: tb), heading: heading)
+                out.append(Hit(heading: heading,
+                               segments: Self.segments(from: body, book: h),
                                dictTitle: title))
             }
         }
@@ -329,9 +331,11 @@ final class DictModel: ObservableObject {
         for line in text.split(separator: "\n") {
             let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 2 else { continue }
+            let heading = parts[0]
+            let body = stripLeadingHeading(stripGaijiMarkers(parts[1]), heading: heading)
             out.append(Hit(
-                heading: parts[0],
-                segments: [.text(stripGaijiMarkers(parts[1]))],
+                heading: heading,
+                segments: [.text(body)],
                 dictTitle: title
             ))
         }
@@ -362,14 +366,32 @@ final class DictModel: ObservableObject {
                 tb.withUnsafeMutableBufferPointer { p in
                     _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
                 }
-                out.append(Hit(heading: String(cString: hb),
-                               segments: Self.segments(from: String(cString: tb), book: h),
+                let heading = String(cString: hb)
+                let body = Self.stripLeadingHeading(String(cString: tb), heading: heading)
+                out.append(Hit(heading: heading,
+                               segments: Self.segments(from: body, book: h),
                                dictTitle: d.title))
                 added += 1
             }
             if added > 0 { booksWithHits += 1 }
         }
         return AllSearchResult(hits: out, booksWithHits: booksWithHits)
+    }
+
+    /// Remove a leading duplicate of the heading line from the entry body.
+    nonisolated static func stripLeadingHeading(_ body: String, heading: String) -> String {
+        let h = heading.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !h.isEmpty else { return body }
+        var s = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let nl = s.firstIndex(where: { $0 == "\n" }) {
+            let first = String(s[s.startIndex..<nl]).trimmingCharacters(in: .whitespaces)
+            if first == h || first.hasPrefix(h) || (h.hasPrefix(first) && first.count > 3) {
+                s = String(s[s.index(after: nl)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        } else if s == h {
+            s = ""
+        }
+        return s
     }
 
     /// Split libeb text into plain text and gaiji images (markers: [[G:<wide>:<code>]]).
@@ -953,6 +975,39 @@ struct ContentView: View {
         }
     }
 
+    private func chipToggle(_ title: String, isOn: Binding<Bool>, disabled: Bool = false, palette p: DSPalette) -> some View {
+        let on = isOn.wrappedValue
+        return Button {
+            if !disabled { isOn.wrappedValue.toggle() }
+        } label: {
+            HStack(spacing: DS.sp4) {
+                if on {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .bold))
+                }
+                Text(title)
+                    .font(.system(size: DS.body, weight: on ? .semibold : .regular))
+            }
+            .foregroundStyle(on ? p.accent : p.text2)
+            .padding(.horizontal, DS.sp12)
+            .frame(height: DS.controlH)
+            .background(
+                RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous)
+                    .fill(on ? p.accentSoft : p.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous)
+                    .stroke(on ? p.accent.opacity(0.6) : p.hairline, lineWidth: 1)
+            )
+            .opacity(disabled ? 0.4 : 1)
+            .contentShape(RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityLabel(title)
+        .accessibilityValue(on ? "オン" : "オフ")
+    }
+
     private func searchField(_ p: DSPalette) -> some View {
         HStack(spacing: DS.sp8) {
             Image(systemName: "magnifyingglass")
@@ -966,7 +1021,7 @@ struct ContentView: View {
                 .onSubmit { model.searchNow() }
         }
         .padding(.horizontal, DS.sp12)
-        .frame(maxWidth: 420)
+        .frame(minWidth: 200, maxWidth: 420)
         .frame(height: DS.controlH)
         .background(Capsule().fill(p.bg))
         .overlay(Capsule().stroke(queryFocused ? p.accent : p.hairline, lineWidth: 1))
@@ -1064,7 +1119,6 @@ struct ContentView: View {
     private func toolbar(_ p: DSPalette) -> some View {
         HStack(spacing: DS.sp12) {
             searchField(p)
-                .layoutPriority(1)
             Picker("検索方法", selection: $model.method) {
                 Text("前方一致").tag(0)
                 Text("後方一致").tag(1)
@@ -1073,15 +1127,10 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(width: 190)
-            Toggle("全辞書", isOn: $model.searchAll)
-                .toggleStyle(.checkbox)
-                .font(.system(size: DS.body))
-                .foregroundStyle(p.text)
-                .disabled(model.fullText)
-            Toggle("全文", isOn: $model.fullText)
-                .toggleStyle(.checkbox)
-                .font(.system(size: DS.body))
-                .foregroundStyle(p.text)
+            chipToggle("全辞書", isOn: $model.searchAll, disabled: model.fullText, palette: p)
+                .fixedSize(horizontal: true, vertical: false)
+            chipToggle("全文", isOn: $model.fullText, palette: p)
+                .fixedSize(horizontal: true, vertical: false)
             Spacer(minLength: DS.sp8)
             if model.fullText {
                 ToolbarButton(
@@ -1095,6 +1144,7 @@ struct ContentView: View {
             }
             historyMenu(p)
             dictChooserButton(p)
+                .layoutPriority(1)
         }
         .padding(.horizontal, DS.sp16)
         .frame(height: DS.toolbarH)

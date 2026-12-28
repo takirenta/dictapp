@@ -1,0 +1,88 @@
+# Task: redesign the UI to "Reader First" (two-pane reader) — Apple HIG + design tokens
+
+Repo (worktree root = cwd): dictapp. ONLY edit `app/Sources/DictApp/DictApp.swift`.
+Do NOT touch core/, Package.swift, CEBP headers, scripts/, README.
+
+Design system: **Apple HIG (macOS)**. Use the concrete tokens below (from the approved mock
+`~/hermes-workspace/sketches/ebmac-002-reader-first/index.html`); do NOT invent other colors/sizes.
+
+## Tokens (define once as an enum `DS` / Color extension in the same file)
+Light: bg #F2F2F7, surface #FFFFFF, surface2 #FAFAFC, text #1D1D1F, text2 #6E6E73, text3 #8E8E93,
+accent #007AFF, accentSoft = accent at 10% opacity, hairline = black 8%, rowHover = black 3.5%.
+Dark:  bg #141416, surface #1D1D1F, surface2 #232326, text #F5F5F7, text2 #A1A1A6, text3 #6E6E73,
+accent #0A84FF, hairline = white 10%, rowHover = white 5%.
+Sepia (existing "paper" setting value "sepia"): surface #F7F1E3, text #2B2118, text2 #6B5B45
+(keep the existing 標準/セピア/ダーク setting; respect 外観 system/light/dark via preferredColorScheme).
+Spacing scale: 4, 8, 12, 16, 24, 32, 40 (use ONLY these).
+Type scale: caption 11, body 13, read 15 (default; the Settings font slider 12–24 drives the reader body),
+title 22, large 28. Weights 400/500/600/700. Control height 30, minimum row hit height 44, toolbar 52.
+Radius: 7 (small), 10, 12 (window). Hairline dividers.
+
+## Current code (DictApp.swift)
+`DictModel` (@MainActor ObservableObject) already has: query, method, searchAll, fullText, dicts,
+selected, hits (`Hit {id, heading, segments:[.text(String) | .image(Data)], dictTitle}`), status, folder,
+history store, `search()`, `scheduleSearch()` 250ms debounce, `scan()`, `pickFolder()`,
+`buildFullTextIndex()`, all-dict search + full-text search (off-main with generation counters),
+`FullTextBuildResult`, settings view with @AppStorage fontSize/appearance/paper.
+ContentView currently uses NavigationSplitView with a sidebar dictionary list and a single-column
+result feed. **Replace ContentView's layout** with the two-pane "Reader First" design below.
+
+## Target layout (window 1040×640 default, min 900×560)
+Top toolbar (height 52, bg surface2, bottom hairline, horizontal padding 16, items spaced 12):
+1. search field: capsule, height 30, maxWidth 420, leading magnifyingglass icon, plain TextField
+   "辞書を検索", focus ring = 3pt accentSoft when focused.
+2. method picker: segmented, 前方一致/後方一致/完全一致 (compact, width ~190).
+3. checkboxes: 全辞書 (disabled while 全文 on), 全文.
+4. Spacer.
+5. history Menu button: icon `clock.arrow.circlepath`, 30×30, radius 7, hairline border
+   (same behaviour as now: last 12 queries, 履歴を消去).
+6. dictionary chooser button: shows the current dictionary title (truncated, maxWidth 180) with
+   chevron.down; opens a `.popover` containing the filter TextField ("辞書を絞り込み") + a List of
+   dictionaries (300px wide, 360px tall) — selecting a row sets `selected`.
+
+Body: HStack(spacing: 0):
+- Left results list: fixed width 300, bg surface, trailing hairline.
+  Header (height ~34, padding 12/16, caption 11 text3): `"<status>"` e.g. "121 件 / 40 冊 / 0.266 秒".
+  Rows: padding 12 vertical / 16 horizontal, minHeight 44, bottom hairline:
+    line1: heading, 13 semibold, 1 line truncation
+    line2: dictTitle, 11 text2, 1 line
+    line3: snippet = first ~80 chars of the body text (gaiji markers stripped, newlines to spaces),
+           11 text3, 2 lines max
+  selected row: accentSoft background (hover = rowHover).
+  Tapping a row sets `selectedHitID`.
+- Right reader pane: bg surface, ScrollView; inner VStack maxWidth 660, centered, padding top 40,
+  horizontal 32, bottom 32:
+    kicker: dictTitle, 11 semibold, accent, tracking 0.06em, uppercase
+    heading: 28 bold, lineSpacing ~4, tracking -0.015em, top 8
+    reader body: 15pt (default; driven by Settings font slider), lineSpacing = fontSize*0.85,
+                  top 24, rendered via the existing `renderedText(segments)` so gaiji images still inline
+    action row: top 32, top hairline padding 16: capsule buttons height 30:
+        「引用をコピー」 (primary: accent fill, white label) → copies  body text (markers stripped)
+             + "\n――" + dictTitle  to NSPasteboard
+        「コピー」 (outline) → copies body text only
+        「単語ノート」 (outline) → appends a JSON line to
+             ~/Library/Application Support/DictApp/notes.jsonl:
+             {"dict":...,"heading":...,"body":...,"added":"<ISO8601>"}  (create dir/file if needed)
+    After any action show a transient toast: bottom-center, capsule, surface2 bg, hairline border,
+    caption text (「コピーしました」/「引用をコピーしました」/「単語ノートに追加しました」), auto-hide after 1.6s.
+- Empty states: if the trimmed query is empty → reader shows a secondary caption hint
+  「語を入力して検索」 centered; if there are no hits → 「該当なし」 centered (same font rules).
+- Auto-select the first hit after each search completes (keep the selection if the same hit still exists).
+- Keep all existing behaviour: 250ms debounce, Enter searches, history recording, full-text toggle &
+  toolbar 全文索引を作成 button (put it in the toolbar left of the history button, only visible when
+  `fullText == true`), settings scene unchanged in behaviour (font slider now drives the reader body).
+
+## Constraints
+- macOS 13 APIs only (no .onChange two-param, no Grid, no MagnifyGesture).
+- No new files, no external deps, no visual language beyond the tokens above.
+- Every interactive control must have hover and disabled states where applicable; hit areas ≥ 44pt
+  for list rows.
+- Do not break: all-dictionary grouping (use dictTitle on the hit row and the kicker instead of section
+  headers), gaiji inline images, full-text search, search history, settings.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build    # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: Reader First two-pane redesign (HIG tokens)"`.
+Report: diff stat, build tail, commit hash.
