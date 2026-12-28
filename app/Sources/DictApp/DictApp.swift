@@ -1,8 +1,50 @@
 import SwiftUI
 import AppKit
 import Carbon
+import ApplicationServices
 import UniformTypeIdentifiers
 import CEBP
+
+enum SelectionReader {
+    static var isTrusted: Bool { AXIsProcessTrusted() }
+
+    /// Read the focused UI element's selected text via the Accessibility API.
+    /// Returns nil when not trusted, unsupported, or there is no selection.
+    /// Never prompts for Accessibility permission.
+    static func frontmostSelectedText() -> String? {
+        guard AXIsProcessTrusted() else { return nil }
+        let systemWide = AXUIElementCreateSystemWide()
+        var focused: CFTypeRef?
+        let focusedResult = AXUIElementCopyAttributeValue(
+            systemWide,
+            kAXFocusedUIElementAttribute as CFString,
+            &focused
+        )
+        guard focusedResult == .success,
+              let focused,
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        let element = focused as! AXUIElement
+        var selected: CFTypeRef?
+        let selectedResult = AXUIElementCopyAttributeValue(
+            element,
+            kAXSelectedTextAttribute as CFString,
+            &selected
+        )
+        guard selectedResult == .success, let raw = selected as? String else { return nil }
+
+        let line: String
+        if raw.contains(where: { $0.isNewline }) {
+            line = raw.split(whereSeparator: { $0.isNewline })
+                .map(String.init)
+                .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? ""
+        } else {
+            line = raw
+        }
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return String(trimmed.prefix(60))
+    }
+}
 
 enum Segment: Sendable {
     case text(String)
@@ -924,6 +966,15 @@ struct DictApp: App {
             }
             Button("DictApp を開く") {
                 NSApp.activate(ignoringOtherApps: true)
+            }
+            if SelectionReader.isTrusted {
+                Text("選択テキストで引く: 有効")
+            } else {
+                Button("アクセシビリティ許可を開く（選択テキストで引く）") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
             }
             Divider()
             Button("終了") {
@@ -2987,6 +3038,18 @@ final class PaletteController {
         let panel = panel ?? makePanel()
         self.panel = panel
         PaletteModel.shared.reset()
+        if SelectionReader.isTrusted,
+           let front = NSWorkspace.shared.frontmostApplication {
+            let mainBundleID = Bundle.main.bundleIdentifier
+            let isSelfByBundle = front.bundleIdentifier == mainBundleID
+            let isSelfByName = mainBundleID == nil
+                && front.localizedName == ProcessInfo.processInfo.processName
+            if !isSelfByBundle, !isSelfByName,
+               let text = SelectionReader.frontmostSelectedText(),
+               !text.isEmpty {
+                PaletteModel.shared.query = text
+            }
+        }
         if let screen = NSScreen.main {
             let visible = screen.visibleFrame
             let size = panel.frame.size
@@ -3040,11 +3103,16 @@ private struct PaletteView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             Rectangle().fill(p.hairline).frame(height: 1)
-            Text("↑↓ 候補 ・ ←→ 辞書 ・ ⏎ 引用をコピー ・ esc 閉じる")
-                .font(.system(size: 10))
-                .foregroundStyle(p.text3)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
+            HStack(spacing: 0) {
+                Text("↑↓ 候補 ・ ←→ 辞書 ・ ⏎ 引用をコピー ・ esc 閉じる")
+                if !SelectionReader.isTrusted {
+                    Text("・選択テキスト自動入力にはアクセシビリティ許可")
+                }
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(p.text3)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
         }
         .frame(width: 560, height: 420)
         .background(p.bg)
