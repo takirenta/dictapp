@@ -72,7 +72,6 @@ bash scripts/make_dmg.sh
 
 辞書は既定で `~/Dictionaries/epwing` に置きます。EPWING 形式の辞書フォルダ（`CATALOGS` または `catalog` を含むフォルダ）を配置してください。
 
-辞書データはリポジトリにもアプリバンドルにも同梱していません。
 
 ## クレジット
 
