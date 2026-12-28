@@ -76,3 +76,36 @@ pub fn ft_build(book_path: &str, db_path: &str) -> Result<usize, String>;
 pub fn ft_search(db_path: &str, query: &str, limit: i32)
     -> Result<Vec<(String, String)>, String>;
 ```
+
+## Full-text C ABI exports
+
+Prototypes (also in `app/Sources/CEBP/include/cebp.h`):
+
+```c
+/* Build (or rebuild) the FTS5 full-text index for `book_path` at `db_path`.
+ * Returns the number of indexed entries (>= 0) on success, or -1 on error,
+ * in which case a NUL-terminated error message is written to `err`
+ * (truncated cleanly on a UTF-8 character boundary if needed).
+ */
+int ft_build_c(const char *book_path, const char *db_path, char *err, int errsz);
+
+/* Search `db_path` for `query`, returning at most `limit` hits.
+ * Writes one `heading\tbody\n` line per hit into `out`, replacing any '\n'
+ * or '\t' inside heading/body with a single space, and NUL-terminates `out`.
+ * Output is truncated cleanly at a line boundary so a UTF-8 character or a
+ * line is never split. Returns the number of hits (>= 0), or -1 on error.
+ */
+int ft_search_c(const char *db_path, const char *query, int limit,
+                char *out, int outsz);
+```
+
+Swift (`DictApp`) helpers:
+
+```swift
+// ~/Library/Application Support/DictApp/ft/<16-hex FNV-1a(book_path)>.sqlite
+nonisolated static func fullTextIndexURL(for bookPath: String) -> URL;
+
+// Runs ft_build_c off the main thread; used by DictModel.buildFullTextIndex().
+// Searches via ft_search_c (limit 100) off the main thread when fullText is on,
+// stripping [[G:wide:code]] gaiji markers from body text.
+```

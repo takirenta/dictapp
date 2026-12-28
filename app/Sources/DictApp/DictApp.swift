@@ -25,6 +25,11 @@ struct AllSearchResult: Sendable {
     let booksWithHits: Int
 }
 
+enum FullTextBuildResult: Sendable {
+    case success(Int)
+    case failure(String)
+}
+
 @MainActor
 final class SearchHistoryStore: ObservableObject {
     static let shared = SearchHistoryStore()
@@ -85,10 +90,14 @@ final class DictModel: ObservableObject {
     @Published var searchAll = false {
         didSet { scheduleSearch() }
     }
+    @Published var fullText = false {
+        didSet { scheduleSearch() }
+    }
     @Published var dicts: [DictInfo] = []
     @Published var selected: String? = nil
     @Published var hits: [Hit] = []
     @Published var status = ""
+    @Published var isIndexing = false
     @Published var folder = NSHomeDirectory() + "/Dictionaries/epwing"
 
     private var initialized = false
@@ -163,6 +172,27 @@ final class DictModel: ObservableObject {
         guard !q.isEmpty else { hits = []; status = ""; return }
         SearchHistoryStore.shared.record(q)
         let t0 = Date()
+        if fullText {
+            guard let path = selected else { hits = []; status = ""; return }
+            let title = dicts.first(where: { $0.path == path })?.title ?? ""
+            let dbURL = Self.fullTextIndexURL(for: path)
+            if !FileManager.default.fileExists(atPath: dbURL.path) {
+                hits = []
+                status = "全文索引は未作成（ツールバーから作成）"
+                return
+            }
+            let dbPath = dbURL.path
+            let work = Task.detached(priority: .userInitiated) {
+                Self.searchFullText(dbPath: dbPath, query: q, limit: 100, title: title)
+            }
+            Task { @MainActor [weak self] in
+                let result = await work.value
+                guard let self, self.searchGeneration == gen else { return }
+                self.hits = result
+                self.status = "\(result.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)（全文）"
+            }
+            return
+        }
         if searchAll {
             let list = dicts
             guard !list.isEmpty else { hits = []; status = ""; return }
@@ -202,6 +232,110 @@ final class DictModel: ObservableObject {
         }
         hits = out
         status = "\(out.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)"
+    }
+
+    /// Build the selected dictionary's full-text index off the main thread.
+    func buildFullTextIndex() {
+        guard !isIndexing, let path = selected else { return }
+        let dbURL = Self.fullTextIndexURL(for: path)
+        do {
+            try FileManager.default.createDirectory(
+                at: dbURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+        } catch {
+            status = "索引の作成に失敗: \(error.localizedDescription)"
+            return
+        }
+        isIndexing = true
+        status = "索引を作成中…"
+        let dbPath = dbURL.path
+        let bookPath = path
+        Task { @MainActor [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                Self.buildFullTextIndexSync(bookPath: bookPath, dbPath: dbPath)
+            }.value
+            guard let self else { return }
+            self.isIndexing = false
+            switch result {
+            case .success(let count):
+                self.status = "索引を作成しました: \(count) 項目"
+            case .failure(let message):
+                self.status = "索引の作成に失敗: \(message)"
+            }
+        }
+    }
+
+    /// FNV-1a (64-bit) over the UTF-8 bytes of the book path.
+    nonisolated static func fnv1a64(_ s: String) -> UInt64 {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in s.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return hash
+    }
+
+    /// ~/Library/Application Support/DictApp/ft/<16-hex FNV-1a hash>.sqlite
+    nonisolated static func fullTextIndexURL(for bookPath: String) -> URL {
+        let fm = FileManager.default
+        let base: URL
+        if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            base = appSupport
+        } else {
+            base = URL(fileURLWithPath: NSHomeDirectory())
+                .appendingPathComponent("Library/Application Support", isDirectory: true)
+        }
+        let dir = base
+            .appendingPathComponent("DictApp", isDirectory: true)
+            .appendingPathComponent("ft", isDirectory: true)
+        let name = String(format: "%016llx", fnv1a64(bookPath)) + ".sqlite"
+        return dir.appendingPathComponent(name)
+    }
+
+    nonisolated static func buildFullTextIndexSync(bookPath: String, dbPath: String) -> FullTextBuildResult {
+        var errBuf = [CChar](repeating: 0, count: 4096)
+        let n = errBuf.withUnsafeMutableBufferPointer { p in
+            ft_build_c(bookPath, dbPath, p.baseAddress, Int32(p.count))
+        }
+        if n < 0 {
+            let msg = String(cString: errBuf)
+            return .failure(msg.isEmpty ? "unknown error" : msg)
+        }
+        return .success(Int(n))
+    }
+
+    /// Strip [[G:<wide>:<code>]] gaiji markers from full-text body text.
+    nonisolated static func stripGaijiMarkers(_ text: String) -> String {
+        var out = ""
+        var rest = text[...]
+        while let start = rest.range(of: "[[G:"),
+              let end = rest[start.upperBound...].range(of: "]]") {
+            out += rest[rest.startIndex..<start.lowerBound]
+            rest = rest[end.upperBound...]
+        }
+        out += rest
+        return out
+    }
+
+    nonisolated static func searchFullText(dbPath: String, query: String, limit: Int32, title: String) -> [Hit] {
+        var buf = [CChar](repeating: 0, count: 4 << 20)
+        let n = buf.withUnsafeMutableBufferPointer { p in
+            ft_search_c(dbPath, query, limit, p.baseAddress, Int32(p.count))
+        }
+        guard n > 0 else { return [] }
+        let text = String(cString: buf)
+        var out: [Hit] = []
+        for line in text.split(separator: "\n") {
+            let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 2 else { continue }
+            out.append(Hit(
+                heading: parts[0],
+                segments: [.text(stripGaijiMarkers(parts[1]))],
+                dictTitle: title
+            ))
+        }
+        return out
     }
 
     nonisolated static func searchAllBooks(dicts: [DictInfo], query q: String, method: Int32) -> AllSearchResult {
@@ -469,6 +603,9 @@ struct ContentView: View {
                     .frame(width: 210)
                     Toggle("全辞書", isOn: $model.searchAll)
                         .toggleStyle(.checkbox)
+                        .disabled(model.fullText)
+                    Toggle("全文", isOn: $model.fullText)
+                        .toggleStyle(.checkbox)
                     Menu {
                         ForEach(Array(history.queries.prefix(12)), id: \.self) { q in
                             Button(q) {
@@ -508,7 +645,7 @@ struct ContentView: View {
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 16) {
-                            if model.searchAll {
+                            if model.searchAll && !model.fullText {
                                 ForEach(groupedHits, id: \.title) { group in
                                     Text(group.title)
                                         .font(.system(size: max(11, fontSize - 2), weight: .semibold))
@@ -531,6 +668,14 @@ struct ContentView: View {
             }
             .padding(20)
             .background(paperBackground.ignoresSafeArea())
+            .toolbar {
+                Button {
+                    model.buildFullTextIndex()
+                } label: {
+                    Label("全文索引を作成", systemImage: "text.magnifyingglass")
+                }
+                .disabled(!model.fullText || model.isIndexing)
+            }
         }
         .preferredColorScheme(preferredScheme)
         .task {

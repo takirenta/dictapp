@@ -360,3 +360,103 @@ pub extern "C" fn scan_books_c(root: *const c_char, out: *mut c_char, outsz: c_i
     }
     count
 }
+
+fn ft_c_str(ptr: *const c_char) -> Option<String> {
+    if ptr.is_null() {
+        return None;
+    }
+    Some(unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned())
+}
+
+/// Write `text` into a caller buffer as a NUL-terminated C string, truncating
+/// on a UTF-8 character boundary.
+fn ft_write_c_string(out: *mut c_char, outsz: c_int, text: &str) {
+    if out.is_null() || outsz <= 0 {
+        return;
+    }
+    let cap = (outsz as usize).saturating_sub(1);
+    let mut end = text.len().min(cap);
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(text.as_ptr(), out as *mut u8, end);
+        *out.add(end) = 0;
+    }
+}
+
+fn ft_sanitize_field(s: &str) -> String {
+    if !s.contains('\n') && !s.contains('\t') {
+        return s.to_string();
+    }
+    s.chars()
+        .map(|c| if c == '\n' || c == '\t' { ' ' } else { c })
+        .collect()
+}
+
+/// C entry for Swift: build the FTS5 full-text index for `book_path` at
+/// `db_path`. Returns the number of indexed entries (>= 0), or -1 on error
+/// with a NUL-terminated message written to `err`.
+#[no_mangle]
+pub extern "C" fn ft_build_c(
+    book_path: *const c_char,
+    db_path: *const c_char,
+    err: *mut c_char,
+    errsz: c_int,
+) -> c_int {
+    let result = (|| -> Result<usize, String> {
+        let book = ft_c_str(book_path).ok_or_else(|| "null book_path".to_string())?;
+        let db = ft_c_str(db_path).ok_or_else(|| "null db_path".to_string())?;
+        ft_build(&book, &db)
+    })();
+    match result {
+        Ok(n) => n.min(c_int::MAX as usize) as c_int,
+        Err(e) => {
+            ft_write_c_string(err, errsz, &e);
+            -1
+        }
+    }
+}
+
+/// C entry for Swift: query an index and write `heading\tbody\n` lines into
+/// `out`. Tabs/newlines inside fields become spaces; output is NUL-terminated
+/// and truncated only at a complete line boundary. Returns the hit count
+/// (>= 0), or -1 on error.
+#[no_mangle]
+pub extern "C" fn ft_search_c(
+    db_path: *const c_char,
+    query: *const c_char,
+    limit: c_int,
+    out: *mut c_char,
+    outsz: c_int,
+) -> c_int {
+    let (Some(db), Some(q)) = (ft_c_str(db_path), ft_c_str(query)) else {
+        return -1;
+    };
+    let hits = match ft_search(&db, &q, limit) {
+        Ok(h) => h,
+        Err(_) => return -1,
+    };
+    let mut buf = String::new();
+    for (heading, body) in &hits {
+        buf.push_str(&ft_sanitize_field(heading));
+        buf.push('\t');
+        buf.push_str(&ft_sanitize_field(body));
+        buf.push('\n');
+    }
+    if !out.is_null() && outsz > 0 {
+        let cap = (outsz as usize).saturating_sub(1);
+        let mut end = 0usize;
+        for line in buf.split_inclusive('\n') {
+            if end + line.len() > cap {
+                break;
+            }
+            end += line.len();
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(buf.as_ptr(), out as *mut u8, end);
+            *out.add(end) = 0;
+        }
+    }
+    hits.len().min(c_int::MAX as usize) as c_int
+}
