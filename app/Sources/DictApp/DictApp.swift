@@ -263,6 +263,8 @@ struct DictInfo: Identifiable, Hashable, Sendable {
     let id = UUID()
     let path: String
     let title: String
+
+    var isMDict: Bool { path.hasSuffix(".mdx") }
 }
 
 struct AllSearchResult: Sendable {
@@ -500,13 +502,30 @@ final class DictModel: ObservableObject {
         let n = buf.withUnsafeMutableBufferPointer { p in
             scan_books_c(folder, p.baseAddress, Int32(p.count))
         }
-        if n < 0 { return }
-        let text = String(cString: buf)
         var out: [DictInfo] = []
-        for line in text.split(separator: "\n") {
-            let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
-            if parts.count == 2 {
-                out.append(DictInfo(path: parts[0], title: parts[1]))
+        if n >= 0 {
+            let text = String(cString: buf)
+            for line in text.split(separator: "\n") {
+                let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+                if parts.count == 2 {
+                    out.append(DictInfo(path: parts[0], title: parts[1]))
+                }
+            }
+        }
+        let mdictRoot = NSHomeDirectory() + "/Dictionaries/mdict_extracted"
+        if FileManager.default.fileExists(atPath: mdictRoot) {
+            var mdictBuf = [CChar](repeating: 0, count: 1 << 20)
+            let mn = mdictBuf.withUnsafeMutableBufferPointer { p in
+                mdict_scan_c(mdictRoot, p.baseAddress, Int32(p.count))
+            }
+            if mn >= 0 {
+                let text = String(cString: mdictBuf)
+                for line in text.split(separator: "\n") {
+                    let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+                    if parts.count == 2 {
+                        out.append(DictInfo(path: parts[0], title: parts[1] + "（MDict）"))
+                    }
+                }
             }
         }
         out.sort { $0.title < $1.title }
@@ -534,6 +553,11 @@ final class DictModel: ObservableObject {
     func reloadSubbooks() {
         guard let path = selected else {
             subbookTitles = []
+            return
+        }
+        if path.hasSuffix(".mdx") {
+            subbookTitles = []
+            subbookIndex = 0
             return
         }
         Self.ebLock.lock()
@@ -580,6 +604,12 @@ final class DictModel: ObservableObject {
         let t0 = Date()
         if fullText {
             guard let path = selected else { hits = []; status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
+            if path.hasSuffix(".mdx") {
+                hits = []
+                status = "全文検索は EPWING 辞書のみ対応です"
+                SearchHistoryStore.shared.setCount(0, for: q)
+                return
+            }
             let title = dicts.first(where: { $0.path == path })?.title ?? ""
             let dbURL = Self.fullTextIndexURL(for: path)
             if !FileManager.default.fileExists(atPath: dbURL.path) {
@@ -620,6 +650,26 @@ final class DictModel: ObservableObject {
         }
         guard let path = selected else { hits = []; status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
         let title = dicts.first(where: { $0.path == path })?.title ?? ""
+        if path.hasSuffix(".mdx") {
+            if fullText {
+                hits = []
+                status = "全文検索は EPWING 辞書のみ対応です"
+                SearchHistoryStore.shared.setCount(0, for: q)
+                return
+            }
+            let meth = Int32(method)
+            let work = Task.detached(priority: .userInitiated) {
+                Self.searchMDictFile(path: path, query: q, method: meth, limit: 30, title: title)
+            }
+            Task { @MainActor [weak self] in
+                let result = await work.value
+                guard let self, self.searchGeneration == gen else { return }
+                self.hits = result
+                SearchHistoryStore.shared.setCount(result.count, for: q)
+                self.status = "\(result.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)"
+            }
+            return
+        }
         Self.ebLock.lock()
         defer { Self.ebLock.unlock() }
         guard let h = book_open(path) else { hits = []; status = "開けません: \(path)"; SearchHistoryStore.shared.setCount(0, for: q); return }
@@ -658,6 +708,10 @@ final class DictModel: ObservableObject {
     /// Build the selected dictionary's full-text index off the main thread.
     func buildFullTextIndex() {
         guard !isIndexing, let path = selected else { return }
+        if path.hasSuffix(".mdx") {
+            status = "全文索引は EPWING 辞書のみ"
+            return
+        }
         let dbURL = Self.fullTextIndexURL(for: path)
         do {
             try FileManager.default.createDirectory(
@@ -801,38 +855,65 @@ final class DictModel: ObservableObject {
         return out
     }
 
+    nonisolated static func searchMDictFile(path: String, query: String, method: Int32, limit: Int32, title: String) -> [Hit] {
+        var buf = [CChar](repeating: 0, count: 4 << 20)
+        let n = buf.withUnsafeMutableBufferPointer { p in
+            mdict_search_c(path, query, method, limit, p.baseAddress, Int32(p.count))
+        }
+        guard n > 0 else { return [] }
+        let text = String(cString: buf)
+        var out: [Hit] = []
+        for line in text.split(separator: "\n") {
+            let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 2 else { continue }
+            out.append(Hit(heading: parts[0], segments: [.text(parts[1])], dictTitle: title))
+        }
+        return out
+    }
+
     nonisolated static func searchAllBooks(dicts: [DictInfo], query q: String, method: Int32) -> AllSearchResult {
-        ebLock.lock()
-        defer { ebLock.unlock() }
         let maxTotal = 300
         let perBook = 30
         var out: [Hit] = []
         var booksWithHits = 0
         for d in dicts {
             if out.count >= maxTotal { break }
-            guard let h = book_open(d.path) else { continue }
-            defer { book_close(h) }
-            guard book_select(h, 0) == 0 else { continue }
-            let limit = min(perBook, maxTotal - out.count)
-            let n = book_search(h, method, q, Int32(limit))
-            guard n > 0 else { continue }
+            if d.path.hasSuffix(".mdx") {
+                let limit = min(perBook, maxTotal - out.count)
+                let hits = Self.searchMDictFile(path: d.path, query: q, method: method, limit: Int32(limit), title: d.title)
+                if !hits.isEmpty {
+                    out.append(contentsOf: hits.prefix(maxTotal - out.count))
+                    booksWithHits += 1
+                }
+                continue
+            }
             var added = 0
-            for i in 0..<Int(n) {
-                if out.count >= maxTotal { break }
-                var hb = [CChar](repeating: 0, count: 2048)
-                hb.withUnsafeMutableBufferPointer { p in
-                    _ = book_hit_heading(h, Int32(i), p.baseAddress, Int32(p.count))
+            do {
+                ebLock.lock()
+                defer { ebLock.unlock() }
+                guard let h = book_open(d.path) else { continue }
+                defer { book_close(h) }
+                guard book_select(h, 0) == 0 else { continue }
+                let limit = min(perBook, maxTotal - out.count)
+                let n = book_search(h, method, q, Int32(limit))
+                guard n > 0 else { continue }
+                for i in 0..<Int(n) {
+                    if out.count >= maxTotal { break }
+                    var hb = [CChar](repeating: 0, count: 2048)
+                    hb.withUnsafeMutableBufferPointer { p in
+                        _ = book_hit_heading(h, Int32(i), p.baseAddress, Int32(p.count))
+                    }
+                    var tb = [CChar](repeating: 0, count: 65536)
+                    tb.withUnsafeMutableBufferPointer { p in
+                        _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
+                    }
+                    let heading = Self.stripGaijiMarkers(String(cString: hb))
+                    let body = Self.stripLeadingHeading(String(cString: tb), heading: heading)
+                    out.append(Hit(heading: heading,
+                                   segments: Self.segments(from: body, book: h),
+                                   dictTitle: d.title))
+                    added += 1
                 }
-                var tb = [CChar](repeating: 0, count: 65536)
-                tb.withUnsafeMutableBufferPointer { p in
-                    _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
-                }
-                let heading = Self.stripGaijiMarkers(String(cString: hb))
-                let body = Self.stripLeadingHeading(String(cString: tb), heading: heading)
-                out.append(Hit(heading: heading,
-                               segments: Self.segments(from: body, book: h),
-                               dictTitle: d.title))
-                added += 1
             }
             if added > 0 { booksWithHits += 1 }
         }
@@ -2235,7 +2316,11 @@ struct ContentView: View {
                     systemImage: "text.magnifyingglass",
                     palette: p
                 ) {
-                    model.buildFullTextIndex()
+                    if let path = model.selected, path.hasSuffix(".mdx") {
+                        showToast("全文索引は EPWING 辞書のみ")
+                    } else {
+                        model.buildFullTextIndex()
+                    }
                 }
                 .disabled(model.isIndexing)
             }
@@ -2710,7 +2795,11 @@ struct ContentView: View {
                     }
                 } else {
                     PillButton(title: "全文索引を作成して探す", primary: model.method == 0, palette: p) {
-                        model.buildFullTextIndex()
+                        if let path = model.selected, path.hasSuffix(".mdx") {
+                            showToast("全文索引は EPWING 辞書のみ")
+                        } else {
+                            model.buildFullTextIndex()
+                        }
                     }
                     .disabled(model.isIndexing)
                 }
