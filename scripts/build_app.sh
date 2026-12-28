@@ -72,6 +72,17 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>local.hermes.dictapp.url</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>dictapp</string>
+            </array>
+        </dict>
+    </array>
 ${ICON_PLIST_ENTRY}
 </dict>
 </plist>

@@ -1157,6 +1157,41 @@ private func renderedText(_ segments: [Segment]) -> Text {
     return t
 }
 
+func highlighted(_ text: String, query: String, base: Color, highlight: Color) -> AttributedString {
+    let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !q.isEmpty else {
+        var plain = AttributedString(text)
+        plain.foregroundColor = base
+        return plain
+    }
+    var out = AttributedString()
+    var cursor = text.startIndex
+    while cursor < text.endIndex,
+          let match = text.range(
+              of: q,
+              options: [.caseInsensitive, .diacriticInsensitive],
+              range: cursor..<text.endIndex,
+              locale: .current
+          ) {
+        if cursor < match.lowerBound {
+            var piece = AttributedString(String(text[cursor..<match.lowerBound]))
+            piece.foregroundColor = base
+            out.append(piece)
+        }
+        var hit = AttributedString(String(text[match]))
+        hit.foregroundColor = highlight
+        hit.backgroundColor = highlight.opacity(0.18)
+        out.append(hit)
+        cursor = match.upperBound
+    }
+    if cursor < text.endIndex {
+        var piece = AttributedString(String(text[cursor...]))
+        piece.foregroundColor = base
+        out.append(piece)
+    }
+    return out
+}
+
 // MARK: - Design tokens (Apple HIG / Reader First)
 
 enum DS {
@@ -1323,6 +1358,7 @@ private struct CandidateRowView: View {
     let candidate: Candidate
     let selected: Bool
     let palette: DSPalette
+    let query: String
     let action: () -> Void
     @State private var hovering = false
 
@@ -1347,9 +1383,8 @@ private struct CandidateRowView: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: DS.sp4) {
                 HStack(alignment: .firstTextBaseline, spacing: DS.sp8) {
-                    Text(candidate.heading)
+                    Text(highlighted(candidate.heading, query: query, base: palette.text, highlight: palette.accent))
                         .font(.system(size: DS.body, weight: .semibold))
-                        .foregroundStyle(palette.text)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     if candidate.hits.count > 1 {
@@ -1361,9 +1396,8 @@ private struct CandidateRowView: View {
                             .background(Capsule().fill(palette.accentSoft))
                     }
                 }
-                Text(snippet)
+                Text(highlighted(snippet, query: query, base: palette.text3, highlight: palette.accent))
                     .font(.system(size: DS.caption))
-                    .foregroundStyle(palette.text3)
                     .lineLimit(1)
                     .multilineTextAlignment(.leading)
             }
@@ -2289,7 +2323,8 @@ struct ContentView: View {
                             CandidateRowView(
                                 candidate: candidate,
                                 selected: selectedHeading == candidate.heading,
-                                palette: p
+                                palette: p,
+                                query: model.query.trimmingCharacters(in: .whitespacesAndNewlines)
                             ) {
                                 selectedHeading = candidate.heading
                                 selectedDict = candidate.hits.first?.dictTitle
@@ -2568,9 +2603,13 @@ struct ContentView: View {
                     .font(.system(size: DS.caption, weight: .semibold))
                     .foregroundStyle(p.accent)
                     .tracking(DS.caption * 0.06)
-                Text(cleanHeading(hit.heading))
+                Text(highlighted(
+                    cleanHeading(hit.heading),
+                    query: model.query.trimmingCharacters(in: .whitespacesAndNewlines),
+                    base: p.text,
+                    highlight: p.accent
+                ))
                     .font(.system(size: DS.large, weight: .bold))
-                    .foregroundStyle(p.text)
                     .lineSpacing(DS.sp4)
                     .tracking(-DS.large * 0.015)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2803,6 +2842,27 @@ struct ContentView: View {
         }
         .onChange(of: model.hits.map(\.id)) { _ in
             syncSelection()
+        }
+        .onOpenURL { url in
+            handleOpenURL(url)
+        }
+    }
+
+    private func handleOpenURL(_ url: URL) {
+        guard url.scheme?.lowercased() == "dictapp" else { return }
+        if let host = url.host, !host.isEmpty, host.lowercased() != "search" { return }
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let value = components.queryItems?.first(where: { $0.name == "q" })?.value else { return }
+        let q = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        model.setQueryAndSearch(q)
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.mainWindow
+            ?? NSApp.windows.first(where: { $0.isVisible && !($0 is NSPanel) })
+            ?? NSApp.windows.first {
+            if !window.isKeyWindow {
+                window.makeKeyAndOrderFront(nil)
+            }
         }
     }
 }
