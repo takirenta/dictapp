@@ -1,0 +1,475 @@
+import SwiftUI
+import AppKit
+import Foundation
+
+// MARK: - Reader First components
+
+struct PillButton: View {
+    let title: String
+    let primary: Bool
+    let palette: DSPalette
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: DS.caption, weight: .medium))
+                .foregroundStyle(primary ? Color.white : palette.text)
+                .padding(.horizontal, DS.sp16)
+                .frame(height: DS.controlH)
+                .background(
+                    Capsule().fill(primary ? palette.accent : (hovering ? palette.rowHover : palette.surface))
+                )
+                .overlay(
+                    Capsule().stroke(primary ? Color.clear : palette.hairline, lineWidth: 1)
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 && isEnabled }
+        .opacity(isEnabled ? (primary && hovering ? 0.9 : 1) : 0.4)
+    }
+}
+
+struct ToolbarButton: View {
+    let title: String
+    let systemImage: String?
+    let palette: DSPalette
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DS.sp4) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: DS.caption, weight: .medium))
+                }
+                Text(title)
+                    .font(.system(size: DS.caption, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(palette.text)
+            .padding(.horizontal, DS.sp12)
+            .frame(height: DS.controlH)
+            .background(
+                RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous)
+                    .fill(hovering ? palette.rowHover : palette.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous)
+                    .stroke(palette.hairline, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 && isEnabled }
+        .opacity(isEnabled ? 1 : 0.4)
+    }
+}
+
+struct CandidateRowView: View {
+    let candidate: Candidate
+    let selected: Bool
+    let palette: DSPalette
+    let query: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    private var snippet: String {
+        guard let hit = candidate.hits.first else { return "" }
+        var raw = hit.segments.compactMap { segment -> String? in
+            switch segment {
+            case .text(let value), .ref(let value): return value
+            case .image: return nil
+            }
+        }.joined()
+        raw = DictModel.stripGaijiMarkers(raw)
+        raw = raw.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.count > 80 {
+            return String(raw.prefix(80)) + "…"
+        }
+        return raw
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: DS.sp4) {
+                HStack(alignment: .firstTextBaseline, spacing: DS.sp8) {
+                    Text(highlighted(candidate.heading, query: query, base: palette.text, highlight: palette.accent))
+                        .font(.system(size: DS.body, weight: .semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if candidate.hits.count > 1 {
+                        Text("\(candidate.hits.count)冊")
+                            .font(.system(size: DS.caption, weight: .medium))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(palette.accentSoft))
+                    }
+                }
+                Text(highlighted(snippet, query: query, base: palette.text3, highlight: palette.accent))
+                    .font(.system(size: DS.caption))
+                    .lineLimit(1)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(.vertical, DS.sp12)
+            .padding(.horizontal, DS.sp16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: DS.hitMinH, alignment: .topLeading)
+            .background(selected ? palette.accentSoft : (hovering ? palette.rowHover : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(palette.hairline).frame(height: 1)
+        }
+    }
+}
+
+private enum RowDateFormat {
+    static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "MM/dd"
+        return f
+    }()
+
+    static let dayTime: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "MM/dd HH:mm"
+        return f
+    }()
+}
+
+struct FavoriteRowView: View {
+    let favorite: Favorite
+    let palette: DSPalette
+    let action: () -> Void
+    let onDelete: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: DS.sp8) {
+                Text("★")
+                    .font(.system(size: DS.body))
+                    .foregroundStyle(Color(hex: 0xFFB800))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(favorite.heading)
+                        .font(.system(size: DS.body, weight: .semibold))
+                        .foregroundStyle(palette.text)
+                        .lineLimit(1)
+                    Text("\(favorite.dict) ・ \(RowDateFormat.day.string(from: favorite.added))")
+                        .font(.system(size: DS.caption))
+                        .foregroundStyle(palette.text2)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, DS.sp12)
+            .padding(.horizontal, DS.sp16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(hovering ? palette.rowHover : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("削除", action: onDelete)
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(palette.hairline).frame(height: 1)
+        }
+    }
+}
+
+struct HistoryRowView: View {
+    let item: HistoryItem
+    let palette: DSPalette
+    let action: () -> Void
+    let onDelete: () -> Void
+    @State private var hovering = false
+
+    private var subline: String? {
+        var parts: [String] = []
+        if let count = item.count {
+            parts.append("\(count)件")
+        }
+        if let date = item.date {
+            parts.append(RowDateFormat.dayTime.string(from: date))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ・ ")
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.query)
+                    .font(.system(size: DS.body))
+                    .foregroundStyle(palette.text)
+                    .lineLimit(1)
+                if let subline {
+                    Text(subline)
+                        .font(.system(size: DS.caption))
+                        .foregroundStyle(palette.text2)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.vertical, DS.sp12)
+            .padding(.horizontal, DS.sp16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(hovering ? palette.rowHover : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("削除", action: onDelete)
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(palette.hairline).frame(height: 1)
+        }
+    }
+}
+
+struct DictChipView: View {
+    let title: String
+    let selected: Bool
+    let palette: DSPalette
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: DS.caption, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? palette.accent : palette.text2)
+                .lineLimit(1)
+                .padding(.horizontal, DS.sp12)
+                .frame(height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 999, style: .continuous)
+                        .fill(selected ? palette.accentSoft : (hovering ? palette.rowHover : palette.surface))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 999, style: .continuous)
+                        .stroke(selected ? palette.accent.opacity(0.6) : palette.hairline, lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 999, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+struct RefChipView: View {
+    let title: String
+    let palette: DSPalette
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: DS.caption, weight: .medium))
+                .foregroundStyle(palette.accent)
+                .lineLimit(1)
+                .padding(.horizontal, DS.sp8)
+                .frame(height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 999, style: .continuous)
+                        .fill(palette.accentSoft)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 999, style: .continuous)
+                        .stroke(palette.hairline, lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 999, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+private struct DictPickerRow: View {
+    let title: String
+    let selected: Bool
+    let palette: DSPalette
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DS.sp8) {
+                Text(title)
+                    .font(.system(size: DS.body, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(palette.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: DS.caption, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                }
+            }
+            .padding(.horizontal, DS.sp16)
+            .frame(maxWidth: .infinity, minHeight: DS.hitMinH, alignment: .leading)
+            .background(selected ? palette.accentSoft : (hovering ? palette.rowHover : Color.clear))
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(palette.hairline).frame(height: 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+private struct DictPickerFooter: View {
+    let palette: DSPalette
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DS.sp8) {
+                Image(systemName: "folder.badge.plus")
+                    .font(.system(size: DS.body))
+                Text("フォルダを追加")
+                    .font(.system(size: DS.body))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(palette.text)
+            .padding(.horizontal, DS.sp16)
+            .frame(height: DS.hitMinH)
+            .background(hovering ? palette.rowHover : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+struct DictionaryPickerView: View {
+    @ObservedObject var model: DictModel
+    @Binding var filter: String
+    let palette: DSPalette
+    let onSelect: (DictInfo) -> Void
+    let onAddFolder: () -> Void
+
+    private var filteredDicts: [DictInfo] {
+        let q = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return model.dicts }
+        return model.dicts.filter {
+            $0.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive], locale: .current) != nil
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: DS.sp8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: DS.caption, weight: .medium))
+                    .foregroundStyle(palette.text3)
+                TextField("辞書を絞り込み", text: $filter)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: DS.body))
+                    .foregroundStyle(palette.text)
+            }
+            .padding(.horizontal, DS.sp12)
+            .frame(height: DS.controlH)
+            .background(Capsule().fill(palette.bg))
+            .overlay(Capsule().stroke(palette.hairline, lineWidth: 1))
+            .padding(DS.sp12)
+
+            Rectangle().fill(palette.hairline).frame(height: 1)
+
+            List {
+                ForEach(filteredDicts, id: \.path) { d in
+                    DictPickerRow(
+                        title: d.title,
+                        selected: model.selected == d.path,
+                        palette: palette
+                    ) {
+                        onSelect(d)
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(palette.surface)
+
+            Rectangle().fill(palette.hairline).frame(height: 1)
+
+            DictPickerFooter(palette: palette, action: onAddFolder)
+        }
+        .frame(width: 300, height: 360)
+        .background(palette.surface)
+    }
+}
+
+// MARK: - Content view
+
+struct KeyMonitorView: NSViewRepresentable {
+    let onKeyDown: (NSEvent) -> Bool
+
+    func makeNSView(context: Context) -> KeyMonitorNSView {
+        let view = KeyMonitorNSView()
+        view.onKeyDown = onKeyDown
+        return view
+    }
+
+    func updateNSView(_ nsView: KeyMonitorNSView, context: Context) {
+        nsView.onKeyDown = onKeyDown
+    }
+}
+
+final class KeyMonitorNSView: NSView {
+    var onKeyDown: ((NSEvent) -> Bool)?
+    private var monitor: Any?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            installMonitor()
+        } else {
+            removeMonitor()
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { removeMonitor() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    private func installMonitor() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let onKeyDown = self.onKeyDown else { return event }
+            return onKeyDown(event) ? nil : event
+        }
+    }
+
+    private func removeMonitor() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+    }
+}

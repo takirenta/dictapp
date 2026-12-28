@@ -1,0 +1,584 @@
+import Foundation
+import Combine
+import AppKit
+import CEBP
+
+@MainActor
+final class DictModel: ObservableObject {
+    @Published var query = "民主主義" {
+        didSet { scheduleSearch() }
+    }
+    @Published var method = 0 {
+        didSet { scheduleSearch() }
+    }
+    @Published var searchAll = true {
+        didSet { scheduleSearch() }
+    }
+    @Published var fullText = false {
+        didSet { scheduleSearch() }
+    }
+    @Published var dicts: [DictInfo] = []
+    @Published var selected: String? = nil {
+        didSet {
+            subbookIndex = 0
+            reloadSubbooks()
+        }
+    }
+    @Published var subbookIndex = 0
+    @Published var subbookTitles: [String] = []
+    @Published var hits: [Hit] = []
+    @Published var status = ""
+    @Published var isIndexing = false
+    @Published var folder = NSHomeDirectory() + "/Dictionaries/epwing"
+
+    private var initialized = false
+    private var searchTask: Task<Void, Never>?
+
+    /// libeb is not safe for concurrent use across books; serialize every libeb call.
+    nonisolated static let ebLock = NSLock()
+    private var searchGeneration = 0
+
+    func scheduleSearch() {
+        searchTask?.cancel()
+        searchTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            self?.search()
+        }
+    }
+
+    func scan() {
+        if !initialized {
+            _ = dict_init()
+            initialized = true
+        }
+        var buf = [CChar](repeating: 0, count: 1 << 20)
+        let n = buf.withUnsafeMutableBufferPointer { p in
+            scan_books_c(folder, p.baseAddress, Int32(p.count))
+        }
+        var out: [DictInfo] = []
+        if n >= 0 {
+            let text = String(cString: buf)
+            for line in text.split(separator: "\n") {
+                let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+                if parts.count == 2 {
+                    out.append(DictInfo(path: parts[0], title: parts[1]))
+                }
+            }
+        }
+        let mdictRoot = NSHomeDirectory() + "/Dictionaries/mdict_extracted"
+        if FileManager.default.fileExists(atPath: mdictRoot) {
+            var mdictBuf = [CChar](repeating: 0, count: 1 << 20)
+            let mn = mdictBuf.withUnsafeMutableBufferPointer { p in
+                mdict_scan_c(mdictRoot, p.baseAddress, Int32(p.count))
+            }
+            if mn >= 0 {
+                let text = String(cString: mdictBuf)
+                for line in text.split(separator: "\n") {
+                    let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+                    if parts.count == 2 {
+                        out.append(DictInfo(path: parts[0], title: parts[1] + "（MDict）"))
+                    }
+                }
+            }
+        }
+        out.sort { $0.title < $1.title }
+        dicts = out
+        if selected == nil || !out.contains(where: { $0.path == selected }) {
+            let prefs = ["広辞苑", "大辞林", "大辞泉", "明鏡"]
+            let pick = prefs.compactMap { key in out.first { $0.title.contains(key) } }.first
+            selected = (pick ?? out.first)?.path
+        }
+        status = "\(out.count) 冊を読み込み"
+    }
+
+    func pickFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: folder)
+        if panel.runModal() == .OK, let url = panel.url {
+            folder = url.path
+            scan()
+        }
+    }
+
+    func reloadSubbooks() {
+        guard let path = selected else {
+            subbookTitles = []
+            return
+        }
+        if path.hasSuffix(".mdx") {
+            subbookTitles = []
+            subbookIndex = 0
+            return
+        }
+        Self.ebLock.lock()
+        defer { Self.ebLock.unlock() }
+        guard let h = book_open(path) else {
+            subbookTitles = []
+            return
+        }
+        defer { book_close(h) }
+        let count = Int(book_subbook_count(h))
+        var titles: [String] = []
+        if count > 0 {
+            for i in 0..<count {
+                var buf = [CChar](repeating: 0, count: 512)
+                let rc = buf.withUnsafeMutableBufferPointer { p in
+                    book_subbook_title(h, Int32(i), p.baseAddress, Int32(p.count))
+                }
+                if rc == 0 {
+                    titles.append(String(cString: buf))
+                }
+            }
+        }
+        subbookTitles = titles
+    }
+
+    func searchNow() {
+        searchTask?.cancel()
+        search()
+    }
+
+    func setQueryAndSearch(_ q: String) {
+        searchTask?.cancel()
+        query = q
+        searchTask?.cancel()
+        search()
+    }
+
+    func search() {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        searchGeneration &+= 1
+        let gen = searchGeneration
+        guard !q.isEmpty else { hits = []; status = ""; return }
+        SearchHistoryStore.shared.record(q)
+        let t0 = Date()
+        if fullText {
+            guard let path = selected else { hits = []; status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
+            if path.hasSuffix(".mdx") {
+                hits = []
+                status = "全文検索は EPWING 辞書のみ対応です"
+                SearchHistoryStore.shared.setCount(0, for: q)
+                return
+            }
+            let title = dicts.first(where: { $0.path == path })?.title ?? ""
+            let dbURL = Self.fullTextIndexURL(for: path)
+            if !FileManager.default.fileExists(atPath: dbURL.path) {
+                hits = []
+                status = "全文索引は未作成（ツールバーから作成）"
+                SearchHistoryStore.shared.setCount(0, for: q)
+                return
+            }
+            let dbPath = dbURL.path
+            let work = Task.detached(priority: .userInitiated) {
+                Self.searchFullText(dbPath: dbPath, query: q, limit: 100, title: title)
+            }
+            Task { @MainActor [weak self] in
+                let result = await work.value
+                guard let self, self.searchGeneration == gen else { return }
+                self.hits = result
+                SearchHistoryStore.shared.setCount(result.count, for: q)
+                let suffix = self.subbookIndex != 0 ? "全文・先頭サブブック" : "全文"
+                self.status = "\(result.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)（\(suffix)）"
+            }
+            return
+        }
+        if searchAll {
+            let list = dicts
+            guard !list.isEmpty else { hits = []; status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
+            let meth = Int32(method)
+            let work = Task.detached(priority: .userInitiated) {
+                Self.searchAllBooks(dicts: list, query: q, method: meth)
+            }
+            Task { @MainActor [weak self] in
+                let result = await work.value
+                guard let self, self.searchGeneration == gen else { return }
+                self.hits = result.hits
+                SearchHistoryStore.shared.setCount(result.hits.count, for: q)
+                self.status = "\(result.hits.count) 件 / \(result.booksWithHits) 冊 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒"
+            }
+            return
+        }
+        guard let path = selected else { hits = []; status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
+        let title = dicts.first(where: { $0.path == path })?.title ?? ""
+        if path.hasSuffix(".mdx") {
+            if fullText {
+                hits = []
+                status = "全文検索は EPWING 辞書のみ対応です"
+                SearchHistoryStore.shared.setCount(0, for: q)
+                return
+            }
+            let meth = Int32(method)
+            let work = Task.detached(priority: .userInitiated) {
+                Self.searchMDictFile(path: path, query: q, method: meth, limit: 30, title: title)
+            }
+            Task { @MainActor [weak self] in
+                let result = await work.value
+                guard let self, self.searchGeneration == gen else { return }
+                self.hits = result
+                SearchHistoryStore.shared.setCount(result.count, for: q)
+                self.status = "\(result.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)"
+            }
+            return
+        }
+        Self.ebLock.lock()
+        defer { Self.ebLock.unlock() }
+        guard let h = book_open(path) else { hits = []; status = "開けません: \(path)"; SearchHistoryStore.shared.setCount(0, for: q); return }
+        defer { book_close(h) }
+        guard book_select(h, Int32(subbookIndex)) == 0 else { hits = []; SearchHistoryStore.shared.setCount(0, for: q); return }
+        let n = book_search(h, Int32(method), q, 30)
+        var out: [Hit] = []
+        if n > 0 {
+            for i in 0..<Int(n) {
+                var hb = [CChar](repeating: 0, count: 2048)
+                hb.withUnsafeMutableBufferPointer { p in
+                    _ = book_hit_heading(h, Int32(i), p.baseAddress, Int32(p.count))
+                }
+                var tb = [CChar](repeating: 0, count: 65536)
+                tb.withUnsafeMutableBufferPointer { p in
+                    _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
+                }
+                let heading = Self.stripGaijiMarkers(String(cString: hb))
+                let body = Self.stripLeadingHeading(String(cString: tb), heading: heading)
+                out.append(Hit(heading: heading,
+                               segments: Self.segments(from: body, book: h),
+                               dictTitle: title))
+            }
+        }
+        hits = out
+        SearchHistoryStore.shared.setCount(out.count, for: q)
+        let subbookSuffix: String
+        if subbookIndex != 0, subbookTitles.indices.contains(subbookIndex) {
+            subbookSuffix = "（\(subbookTitles[subbookIndex])）"
+        } else {
+            subbookSuffix = ""
+        }
+        status = "\(out.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)\(subbookSuffix)"
+    }
+
+    /// Build the selected dictionary's full-text index off the main thread.
+    func buildFullTextIndex() {
+        guard !isIndexing, let path = selected else { return }
+        if path.hasSuffix(".mdx") {
+            status = "全文索引は EPWING 辞書のみ"
+            return
+        }
+        let dbURL = Self.fullTextIndexURL(for: path)
+        do {
+            try FileManager.default.createDirectory(
+                at: dbURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+        } catch {
+            status = "索引の作成に失敗: \(error.localizedDescription)"
+            return
+        }
+        isIndexing = true
+        status = "索引を作成中…"
+        let dbPath = dbURL.path
+        let bookPath = path
+        Task { @MainActor [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                Self.buildFullTextIndexSync(bookPath: bookPath, dbPath: dbPath)
+            }.value
+            guard let self else { return }
+            self.isIndexing = false
+            switch result {
+            case .success(let count):
+                self.status = "索引を作成しました: \(count) 項目"
+                self.fullText = true
+                self.searchNow()
+            case .failure(let message):
+                self.status = "索引の作成に失敗: \(message)"
+            }
+        }
+    }
+
+    /// FNV-1a (64-bit) over the UTF-8 bytes of the book path.
+    nonisolated static func fnv1a64(_ s: String) -> UInt64 {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in s.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        return hash
+    }
+
+    /// ~/Library/Application Support/DictApp/ft/<16-hex FNV-1a hash>.sqlite
+    nonisolated static func fullTextIndexURL(for bookPath: String) -> URL {
+        let fm = FileManager.default
+        let base: URL
+        if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            base = appSupport
+        } else {
+            base = URL(fileURLWithPath: NSHomeDirectory())
+                .appendingPathComponent("Library/Application Support", isDirectory: true)
+        }
+        let dir = base
+            .appendingPathComponent("DictApp", isDirectory: true)
+            .appendingPathComponent("ft", isDirectory: true)
+        let name = String(format: "%016llx", fnv1a64(bookPath)) + ".sqlite"
+        return dir.appendingPathComponent(name)
+    }
+
+    nonisolated static func buildFullTextIndexSync(bookPath: String, dbPath: String) -> FullTextBuildResult {
+        ebLock.lock()
+        defer { ebLock.unlock() }
+        var errBuf = [CChar](repeating: 0, count: 4096)
+        let n = errBuf.withUnsafeMutableBufferPointer { p in
+            ft_build_c(bookPath, dbPath, p.baseAddress, Int32(p.count))
+        }
+        if n < 0 {
+            let msg = String(cString: errBuf)
+            return .failure(msg.isEmpty ? "unknown error" : msg)
+        }
+        return .success(Int(n))
+    }
+
+    /// Strip [[G:<wide>:<code>]] gaiji markers and [[R:...]] wrappers from body text.
+    nonisolated static func stripGaijiMarkers(_ text: String) -> String {
+        plainFromMarkers(text)
+    }
+
+    /// Index of the `]]` that closes a marker opened just before `from`, honoring nested `[[...]]`.
+    nonisolated static func markerClose(_ s: Substring, from: Substring.Index) -> Substring.Index? {
+        var idx = from
+        var depth = 1
+        while idx < s.endIndex {
+            if s[idx...].hasPrefix("[[") { depth += 1; idx = s.index(idx, offsetBy: 2); continue }
+            if s[idx...].hasPrefix("]]") {
+                depth -= 1
+                if depth == 0 { return idx }
+                idx = s.index(idx, offsetBy: 2); continue
+            }
+            idx = s.index(after: idx)
+        }
+        return nil
+    }
+
+    /// Drop `[[G:...]]` markers and unwrap `[[R:...]]` (recursively), keeping only text.
+    nonisolated static func plainFromMarkers(_ text: String) -> String {
+        var out = ""
+        var rest = text[...]
+        while true {
+            let g = rest.range(of: "[[G:")
+            let r = rest.range(of: "[[R:")
+            let next: (Range<String.Index>, Bool)?
+            switch (g, r) {
+            case (let g?, let r?): next = g.lowerBound <= r.lowerBound ? (g, true) : (r, false)
+            case (let g?, nil): next = (g, true)
+            case (nil, let r?): next = (r, false)
+            case (nil, nil): next = nil
+            }
+            guard let (start, isGaiji) = next,
+                  let closeStart = markerClose(rest, from: start.upperBound) else {
+                out += rest
+                break
+            }
+            out += rest[rest.startIndex..<start.lowerBound]
+            if !isGaiji {
+                out += plainFromMarkers(String(rest[start.upperBound..<closeStart]))
+            }
+            rest = rest[rest.index(closeStart, offsetBy: 2)...]
+        }
+        return out
+    }
+
+    nonisolated static func searchFullText(dbPath: String, query: String, limit: Int32, title: String) -> [Hit] {
+        var buf = [CChar](repeating: 0, count: 4 << 20)
+        let n = buf.withUnsafeMutableBufferPointer { p in
+            ft_search_c(dbPath, query, limit, p.baseAddress, Int32(p.count))
+        }
+        guard n > 0 else { return [] }
+        let text = String(cString: buf)
+        var out: [Hit] = []
+        for line in text.split(separator: "\n") {
+            let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 2 else { continue }
+            let heading = stripGaijiMarkers(parts[0])
+            let body = stripLeadingHeading(stripGaijiMarkers(parts[1]), heading: heading)
+            out.append(Hit(
+                heading: heading,
+                segments: [.text(body)],
+                dictTitle: title
+            ))
+        }
+        return out
+    }
+
+    nonisolated static func searchMDictFile(path: String, query: String, method: Int32, limit: Int32, title: String) -> [Hit] {
+        var buf = [CChar](repeating: 0, count: 4 << 20)
+        let n = buf.withUnsafeMutableBufferPointer { p in
+            mdict_search_c(path, query, method, limit, p.baseAddress, Int32(p.count))
+        }
+        guard n > 0 else { return [] }
+        let text = String(cString: buf)
+        var out: [Hit] = []
+        for line in text.split(separator: "\n") {
+            let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 2 else { continue }
+            out.append(Hit(heading: parts[0], segments: [.text(parts[1])], dictTitle: title))
+        }
+        return out
+    }
+
+    nonisolated static func searchAllBooks(dicts: [DictInfo], query q: String, method: Int32) -> AllSearchResult {
+        let maxTotal = 300
+        let perBook = 30
+        var out: [Hit] = []
+        var booksWithHits = 0
+        for d in dicts {
+            if out.count >= maxTotal { break }
+            if d.path.hasSuffix(".mdx") {
+                let limit = min(perBook, maxTotal - out.count)
+                let hits = Self.searchMDictFile(path: d.path, query: q, method: method, limit: Int32(limit), title: d.title)
+                if !hits.isEmpty {
+                    out.append(contentsOf: hits.prefix(maxTotal - out.count))
+                    booksWithHits += 1
+                }
+                continue
+            }
+            var added = 0
+            do {
+                ebLock.lock()
+                defer { ebLock.unlock() }
+                guard let h = book_open(d.path) else { continue }
+                defer { book_close(h) }
+                guard book_select(h, 0) == 0 else { continue }
+                let limit = min(perBook, maxTotal - out.count)
+                let n = book_search(h, method, q, Int32(limit))
+                guard n > 0 else { continue }
+                for i in 0..<Int(n) {
+                    if out.count >= maxTotal { break }
+                    var hb = [CChar](repeating: 0, count: 2048)
+                    hb.withUnsafeMutableBufferPointer { p in
+                        _ = book_hit_heading(h, Int32(i), p.baseAddress, Int32(p.count))
+                    }
+                    var tb = [CChar](repeating: 0, count: 65536)
+                    tb.withUnsafeMutableBufferPointer { p in
+                        _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
+                    }
+                    let heading = Self.stripGaijiMarkers(String(cString: hb))
+                    let body = Self.stripLeadingHeading(String(cString: tb), heading: heading)
+                    out.append(Hit(heading: heading,
+                                   segments: Self.segments(from: body, book: h),
+                                   dictTitle: d.title))
+                    added += 1
+                }
+            }
+            if added > 0 { booksWithHits += 1 }
+        }
+        return AllSearchResult(hits: out, booksWithHits: booksWithHits)
+    }
+
+    /// Levenshtein edit distance between two strings (Character-based).
+    nonisolated static func levenshtein(_ a: String, _ b: String) -> Int {
+        let aa = Array(a)
+        let bb = Array(b)
+        if aa.isEmpty { return bb.count }
+        if bb.isEmpty { return aa.count }
+        var prev = Array(0...bb.count)
+        var cur = [Int](repeating: 0, count: bb.count + 1)
+        for i in 1...aa.count {
+            cur[0] = i
+            for j in 1...bb.count {
+                let cost = aa[i - 1] == bb[j - 1] ? 0 : 1
+                let a = prev[j] + 1
+                let b = cur[j - 1] + 1
+                let c = prev[j - 1] + cost
+                cur[j] = min(min(a, b), c)
+            }
+            swap(&prev, &cur)
+        }
+        return prev[bb.count]
+    }
+
+    /// Prefix-search suggestions for a no-hit query (2-char prefix, falling back to 1 char).
+    nonisolated static func suggestions(dicts: [DictInfo], query: String, limit: Int = 5) -> [String] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard q.count >= 2, !dicts.isEmpty else { return [] }
+        let prefixes = [String(q.prefix(2)), String(q.prefix(1))]
+        var seen = Set<String>()
+        var out: [String] = []
+        for prefix in prefixes {
+            if Task.isCancelled { break }
+            let result = searchAllBooks(dicts: dicts, query: prefix, method: 0)
+            for hit in result.hits.prefix(200) {
+                let h = hit.heading
+                if h == q || seen.contains(h) { continue }
+                seen.insert(h)
+                let distance = levenshtein(h, q)
+                if distance >= 1 && distance <= 2 {
+                    out.append(h)
+                    if out.count >= limit { return out }
+                }
+            }
+            if !out.isEmpty { break }
+        }
+        return out
+    }
+
+    /// Remove a leading duplicate of the heading line from the entry body.
+    nonisolated static func stripLeadingHeading(_ body: String, heading: String) -> String {
+        let h = heading.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !h.isEmpty else { return body }
+        var s = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let nl = s.firstIndex(where: { $0 == "\n" }) {
+            let first = String(s[s.startIndex..<nl]).trimmingCharacters(in: .whitespaces)
+            if first == h || first.hasPrefix(h) || (h.hasPrefix(first) && first.count > 3) {
+                s = String(s[s.index(after: nl)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        } else if s == h {
+            s = ""
+        }
+        return s
+    }
+
+    /// Split libeb text into plain text, references, and gaiji images.
+    /// Markers: [[G:<wide>:<code>]] and [[R:...]].
+    nonisolated static func segments(from text: String, book: UnsafeMutableRawPointer) -> [Segment] {
+        var out: [Segment] = []
+        var rest = text[...]
+        while true {
+            let g = rest.range(of: "[[G:")
+            let r = rest.range(of: "[[R:")
+            let next: (Range<String.Index>, Bool)?
+            switch (g, r) {
+            case (let g?, let r?): next = g.lowerBound <= r.lowerBound ? (g, true) : (r, false)
+            case (let g?, nil): next = (g, true)
+            case (nil, let r?): next = (r, false)
+            case (nil, nil): next = nil
+            }
+            guard let (start, isGaiji) = next,
+                  let endStart = markerClose(rest, from: start.upperBound) else {
+                if rest.startIndex < rest.endIndex {
+                    out.append(.text(String(rest)))
+                }
+                break
+            }
+            if start.lowerBound > rest.startIndex {
+                out.append(.text(String(rest[rest.startIndex..<start.lowerBound])))
+            }
+            let payload = rest[start.upperBound..<endStart]
+            if isGaiji {
+                let parts = payload.split(separator: ":")
+                if parts.count == 2, let wide = Int32(parts[0]), let code = Int32(parts[1]) {
+                    var buf = [CChar](repeating: 0, count: 32768)
+                    let n = buf.withUnsafeMutableBufferPointer { p in
+                        gaiji_png(book, wide, code, p.baseAddress, Int32(p.count))
+                    }
+                    if n > 0 {
+                        out.append(.image(Data(bytes: buf, count: Int(n))))
+                    }
+                }
+            } else {
+                out.append(.ref(plainFromMarkers(String(payload))))
+            }
+            rest = rest[rest.index(endStart, offsetBy: 2)...]
+        }
+        return out
+    }
+}

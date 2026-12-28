@@ -1,0 +1,60 @@
+import Foundation
+
+enum Segment: Sendable {
+    case text(String)
+    case ref(String)
+    case image(Data)
+}
+
+struct Hit: Identifiable, Sendable {
+    let id = UUID()
+    let heading: String
+    let segments: [Segment]
+    let dictTitle: String
+}
+
+struct Candidate: Identifiable {
+    let heading: String
+    let hits: [Hit]
+
+    var id: String { heading }
+}
+
+struct DictInfo: Identifiable, Hashable, Sendable {
+    let id = UUID()
+    let path: String
+    let title: String
+
+    var isMDict: Bool { path.hasSuffix(".mdx") }
+}
+
+struct AllSearchResult: Sendable {
+    let hits: [Hit]
+    let booksWithHits: Int
+}
+
+enum FullTextBuildResult: Sendable {
+    case success(Int)
+    case failure(String)
+}
+
+struct HistoryItem: Codable, Identifiable, Equatable {
+    var id: String { query }
+    let query: String
+    var date: Date?
+    var count: Int?
+}
+
+struct Favorite: Codable, Identifiable, Equatable {
+    var id: String { dict + "|" + heading }
+    let heading: String
+    let dict: String
+    let body: String
+    let added: Date
+}
+
+struct PaletteCandidate: Identifiable {
+    var id: String { heading }
+    let heading: String
+    let hits: [Hit]
+}
