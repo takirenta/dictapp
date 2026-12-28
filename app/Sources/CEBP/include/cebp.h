@@ -1,0 +1,23 @@
+#ifndef CEBP_H
+#define CEBP_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+int dict_init(void);
+void *book_open(const char *path);
+int book_subbook_count(void *h);
+int book_subbook_title(void *h, int idx, char *out, int outsz);
+int book_select(void *h, int idx);
+int book_search(void *h, int method, const char *word, int max);
+int book_hit_heading(void *h, int i, char *out, int outsz);
+int book_hit_text(void *h, int i, char *out, int outsz);
+void book_close(void *h);
+int scan_books_c(const char *root, char *out, int outsz);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
