@@ -3,6 +3,8 @@
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
 
+use rusqlite::{params, params_from_iter, types::Value, Connection};
+
 mod ffi {
     use super::*;
     extern "C" {
@@ -14,6 +16,11 @@ mod ffi {
         pub fn book_search(h: *mut c_void, method: c_int, word: *const c_char, max: c_int) -> c_int;
         pub fn book_hit_heading(h: *mut c_void, i: c_int, out: *mut c_char, outsz: c_int) -> c_int;
         pub fn book_hit_text(h: *mut c_void, i: c_int, out: *mut c_char, outsz: c_int) -> c_int;
+        pub fn book_foreach_entry(
+            h: *mut c_void,
+            cb: Option<unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int>,
+            ctx: *mut c_void,
+        ) -> c_int;
         pub fn gaiji_png(h: *mut c_void, wide: c_int, code: c_int, out: *mut c_char, outsz: c_int) -> c_int;
         pub fn book_close(h: *mut c_void);
     }
@@ -82,6 +89,57 @@ impl Book {
         unsafe { CStr::from_ptr(buf.as_ptr() as *const c_char) }.to_string_lossy().to_string()
     }
 
+    /// Enumerate all entries of the selected subbook, calling `f(heading, body)`.
+    /// Returns the number of entries delivered. Stops early if `f` returns an error.
+    pub fn foreach_entry<F>(&self, mut f: F) -> Result<usize, String>
+    where
+        F: FnMut(&str, &str) -> Result<(), String>,
+    {
+        struct Ctx<'a> {
+            f: &'a mut dyn FnMut(&str, &str) -> Result<(), String>,
+            err: Option<String>,
+        }
+        unsafe extern "C" fn trampoline(
+            ctx: *mut c_void,
+            heading: *const c_char,
+            text: *const c_char,
+        ) -> c_int {
+            let ctx = &mut *(ctx as *mut Ctx);
+            let h = if heading.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(heading).to_string_lossy().into_owned()
+            };
+            let t = if text.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(text).to_string_lossy().into_owned()
+            };
+            match (ctx.f)(&h, &t) {
+                Ok(()) => 0,
+                Err(e) => {
+                    ctx.err = Some(e);
+                    1
+                }
+            }
+        }
+        let mut ctx = Ctx { f: &mut f, err: None };
+        let rc = unsafe {
+            ffi::book_foreach_entry(
+                self.h,
+                Some(trampoline),
+                &mut ctx as *mut Ctx as *mut c_void,
+            )
+        };
+        if let Some(e) = ctx.err {
+            return Err(e);
+        }
+        if rc < 0 {
+            return Err(format!("entry enumeration failed: {rc}"));
+        }
+        Ok(rc as usize)
+    }
+
     /// Fetch an external character glyph as PNG bytes.
     /// `wide` selects the wide (1) or narrow (0) font; `code` is the glyph code.
     pub fn gaiji_png(&self, wide: bool, code: u32) -> Result<Vec<u8>, String> {
@@ -126,6 +184,124 @@ impl Drop for Book {
     fn drop(&mut self) {
         unsafe { ffi::book_close(self.h) }
     }
+}
+
+
+fn flush_insert_batch(
+    tx: &rusqlite::Transaction<'_>,
+    batch: &mut Vec<(String, String)>,
+) -> Result<(), String> {
+    if batch.is_empty() {
+        return Ok(());
+    }
+    let mut sql = String::from("INSERT INTO entries(heading, body) VALUES ");
+    for i in 0..batch.len() {
+        if i > 0 {
+            sql.push(',');
+        }
+        sql.push_str("(?,?)");
+    }
+    let mut vals: Vec<Value> = Vec::with_capacity(batch.len() * 2);
+    for (h, b) in batch.iter() {
+        vals.push(Value::Text(h.clone()));
+        vals.push(Value::Text(b.clone()));
+    }
+    tx.execute(&sql, params_from_iter(vals.iter()))
+        .map_err(|e| format!("insert entries: {e}"))?;
+    batch.clear();
+    Ok(())
+}
+
+/// Build an FTS5 trigram full-text index of a book's selected subbook (subbook 0).
+/// Removes and overwrites `db_path`; returns the number of indexed entries.
+pub fn ft_build(book_path: &str, db_path: &str) -> Result<usize, String> {
+    init()?;
+    match std::fs::remove_file(db_path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("cannot remove {db_path}: {e}")),
+    }
+    for suffix in ["-wal", "-shm"] {
+        let side = format!("{db_path}{suffix}");
+        match std::fs::remove_file(&side) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {}
+        }
+    }
+
+    let mut conn = Connection::open(db_path).map_err(|e| format!("open db: {e}"))?;
+    conn.execute_batch(
+        "CREATE VIRTUAL TABLE entries USING fts5(heading, body, tokenize='trigram');
+         CREATE TABLE meta(book TEXT, title TEXT);",
+    )
+    .map_err(|e| format!("create schema: {e}"))?;
+
+    let book = Book::open(book_path)?;
+    book.select(0)?;
+    let title = book.subbooks().into_iter().next().unwrap_or_default();
+
+    let tx = conn.transaction().map_err(|e| format!("begin: {e}"))?;
+    tx.execute(
+        "INSERT INTO meta(book, title) VALUES (?1, ?2)",
+        params![book_path, title],
+    )
+    .map_err(|e| format!("insert meta: {e}"))?;
+
+    let mut batch: Vec<(String, String)> = Vec::with_capacity(1000);
+    let mut total = 0usize;
+    book.foreach_entry(|heading, body| {
+        batch.push((heading.to_string(), body.to_string()));
+        total += 1;
+        if batch.len() >= 1000 {
+            flush_insert_batch(&tx, &mut batch)?;
+        }
+        Ok(())
+    })?;
+    flush_insert_batch(&tx, &mut batch)?;
+    tx.commit().map_err(|e| format!("commit: {e}"))?;
+    Ok(total)
+}
+
+/// Search the index. Queries of >= 3 chars use FTS5 MATCH (quoted phrase) ordered
+/// by rank; shorter queries fall back to a body LIKE substring scan.
+pub fn ft_search(db_path: &str, query: &str, limit: i32) -> Result<Vec<(String, String)>, String> {
+    let conn = Connection::open(db_path).map_err(|e| format!("open db: {e}"))?;
+    let mut out = Vec::new();
+    if query.chars().count() >= 3 {
+        let escaped = query.replace('"', "\"\"");
+        let match_expr = format!("\"{escaped}\"");
+        let mut stmt = conn
+            .prepare(
+                "SELECT heading, body FROM entries
+                 WHERE entries MATCH ?1 ORDER BY rank LIMIT ?2",
+            )
+            .map_err(|e| format!("prepare: {e}"))?;
+        let rows = stmt
+            .query_map(params![match_expr, limit], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| format!("query: {e}"))?;
+        for row in rows {
+            out.push(row.map_err(|e| format!("row: {e}"))?);
+        }
+    } else {
+        let mut stmt = conn
+            .prepare(
+                "SELECT heading, body FROM entries
+                 WHERE body LIKE '%'||?1||'%' LIMIT ?2",
+            )
+            .map_err(|e| format!("prepare: {e}"))?;
+        let rows = stmt
+            .query_map(params![query, limit], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| format!("query: {e}"))?;
+        for row in rows {
+            out.push(row.map_err(|e| format!("row: {e}"))?);
+        }
+    }
+    Ok(out)
 }
 
 /// Walk `root` (depth <= 4) and collect directories holding a CATALOGS/catalog file.
