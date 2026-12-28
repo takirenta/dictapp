@@ -63,7 +63,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release
 
 このコマンドはバンドル化されていない実行ファイル `app/.build/release/DictApp` を生成します。
 
-DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-0.5.0-alpha.dmg` を生成します。
+DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-0.5.1-alpha.dmg` を生成します。
 
 ```sh
 bash scripts/make_dmg.sh

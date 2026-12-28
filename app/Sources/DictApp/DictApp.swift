@@ -523,6 +523,7 @@ struct SettingsView: View {
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("paper") private var paper = "default"
     @AppStorage("readingMode") private var readingMode = false
+    @AppStorage("citationFormat") private var citationFormat = "markdown"
     @StateObject private var history = SearchHistoryStore.shared
 
     var body: some View {
@@ -546,6 +547,12 @@ struct SettingsView: View {
                     Text("ダーク").tag("dark")
                 }
                 Toggle("読書モード", isOn: $readingMode)
+            }
+            Section("コピー") {
+                Picker("引用の形式", selection: $citationFormat) {
+                    Text("Markdown（見出し＋出典）").tag("markdown")
+                    Text("プレーン（本文＋――辞書名）").tag("plain")
+                }
             }
             Section("検索履歴") {
                 if history.queries.isEmpty {
@@ -1036,6 +1043,7 @@ struct ContentView: View {
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("paper") private var paper = "default"
     @AppStorage("readingMode") private var readingMode = false
+    @AppStorage("citationFormat") private var citationFormat = "markdown"
     @Environment(\.colorScheme) private var colorScheme
 
     private var preferredScheme: ColorScheme? {
@@ -1287,7 +1295,17 @@ struct ContentView: View {
     }
 
     private func copyCitation(_ hit: Hit) {
-        copyToPasteboard(plainBody(for: hit) + "\n――" + hit.dictTitle)
+        let body = plainBody(for: hit)
+        if citationFormat == "plain" {
+            copyToPasteboard(body + "\n――" + hit.dictTitle)
+        } else {
+            let quoted = body
+                .split(separator: "\n", omittingEmptySubsequences: false)
+                .map { $0.isEmpty ? ">" : "> \($0)" }
+                .joined(separator: "\n")
+            let title = normalizedHeading(hit.heading)
+            copyToPasteboard("> **\(title)**（\(hit.dictTitle)）\n>\n" + quoted)
+        }
         showToast("引用をコピーしました")
     }
 
