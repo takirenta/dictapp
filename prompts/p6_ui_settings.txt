@@ -1,0 +1,45 @@
+# Task: settings (font size, color theme) + search history in DictApp (SwiftUI)
+
+Repo (worktree root = cwd): dictapp. ONLY edit `app/Sources/DictApp/DictApp.swift`.
+Do NOT touch core/, Package.swift, CEBP headers, scripts/, README.
+
+## Context
+- SwiftUI macOS 13+ app, SwiftPM. Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- Current file: `DictModel` (@MainActor ObservableObject: query, method, searchAll, dicts, selected,
+  hits, status, folder; `search()`, `scheduleSearch()` 250ms debounce, `scan()`, `pickFolder()`),
+  `Segment` (.text/.image(Data)), `Hit`, `DictInfo`, `ContentView` (NavigationSplitView: sidebar filter +
+  List; detail: search bar row with TextField + segmented picker + 全辞書 checkbox, status line,
+  grouped results when searchAll else flat list), `@main App` with one WindowGroup.
+- Keep macOS 13 APIs only. Do not break the existing features (search methods, debounce, all-dict search
+  grouping, gaiji inline images, 該当なし empty state, status line).
+
+## Requirements
+1. **Settings scene** (`Settings { ... }` in the App): a `Form` with
+   - 文字サイズ: slider or stepper 12…24 pt, default 14 (store with `@AppStorage("fontSize")`)
+   - 外観: Picker システム / ライト / ダーク (`@AppStorage("appearance")` = "system"|"light"|"dark")
+   - 本文の配色: Picker 標準 / セピア / ダーク (`@AppStorage("paper")` = "default"|"sepia"|"dark");
+     セピア = warm paper background (~#F7F1E3) with dark text, ダーク = near-black background with
+     light text; apply to the whole detail pane background and text colors accordingly
+     (use `.background()` on the results area and `.foregroundStyle` for the text; make sure the
+      status line and headings stay readable in every combination)
+2. Apply the appearance app-wide: `.preferredColorScheme(...)` on the root view (nil for システム).
+   Apply the font size to hit headings (heading = size+2, semibold) and body text (`.font(.system(size: fontSize))`),
+   and keep the gaiji inline images visually aligned (their NSImage size may stay 14x14).
+3. **Search history**:
+   - store the last 50 non-empty queries in UserDefaults (JSON string under key "searchHistory"),
+     most-recent-first, de-duplicated (re-searching an old query moves it to the top).
+   - record a query when the user presses Enter OR when a debounced search actually runs (only if the
+     result call produced a non-empty query string; avoid recording on every keystroke — record only
+     when `search()` is invoked and the query differs from the previous recorded one).
+   - UI: a small clock button (`clock.arrow.circlepath`) at the right end of the search bar that opens
+     a `Menu` listing up to 12 recent queries (click = set query and search immediately), with a divider
+     and 「履歴を消去」 at the bottom. Disable/dim the button when history is empty.
+   - add a 「検索履歴」 section in Settings showing the full list with a 消去 button.
+4. Everything must be main-actor safe; no new files; no external deps.
+
+## Verify (must pass)
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+```
+Do NOT launch the GUI. Then `git add -A && git commit -m "app: settings (font size, theme) + search history"`.
+Report: what changed, build output tail, commit hash.

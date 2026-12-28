@@ -1,0 +1,57 @@
+# Task: full-text search index in the Rust core (SQLite FTS5)
+
+Repo (worktree root = cwd): dictapp. ONLY edit files under `core/` you add (Cargo.toml, Cargo.lock,
+csrc/shim.c, src/lib.rs, src/bin/*.rs, API.md). Do NOT touch app/, scripts/, README.md.
+
+## Context
+- `core/csrc/shim.c` wraps libeb 4.4.3 (headers ~/.local/include/eb, static lib ~/.local/lib/libeb.a).
+  It already has an iconv EUC-JP -> UTF-8 helper and gaiji hooks (see existing code); `book_open(path)`,
+  `book_select(h, idx)`, `book_search`, `book_hit_heading`, `book_hit_text`, `book_close`.
+- There is NO libeb API to enumerate all entries in one call. Use the "all search" API instead:
+    eb_search_all_kana(book), eb_search_all_asis(book), eb_search_all_alphabet(book)
+  then `eb_hit_list(book, max, hits, &n)` repeatedly until it returns 0 hits (it continues iterating).
+  Each `EB_Hit` has `EB_Position heading` and `EB_Position text` (page, offset ints).
+  Measured on 広辞苑: kana 478k hits / 0.17s, asis 349k hits / 0.10s, alphabet 0.
+  Many hits share the same text position -> dedupe by (page, offset) before reading.
+- Reading: `eb_seek_text(book, &pos)` then `eb_read_text(book, NULL, &hookset, NULL, buf, bufsz, &len)`
+  (or `eb_read_heading` for the heading position). Set the existing hookset first. Convert to UTF-8.
+  The text contains the `[[G:wide:code]]` gaiji markers produced by the existing hook.
+- `sqlite3` 3.54 with FTS5 + trigram tokenizer is available. Add `rusqlite = { version = "0.32",
+  features = ["bundled"] }` to `core/Cargo.toml` (bundled sqlite has FTS5; no system dep). If the
+  crates.io fetch fails, fall back to linking the system sqlite via `sqlite3` FFI — report what you did.
+
+## Requirements
+1. shim.c: add
+   ```c
+   typedef int (*eb_entry_cb)(void *ctx, const char *heading, const char *text);
+   int book_foreach_entry(void *vh, eb_entry_cb cb, void *ctx);   /* returns #entries, <0 on error */
+   ```
+   Implementation: run kana + asis (+ alphabet) searches on the selected subbook, dedupe positions
+   (page+offset) with a hash table, then for each unique text position seek+read heading (from the hit
+   heading position, skip if it fails) and body, iconv to UTF-8, call cb(ctx, heading, text).
+   Stop early if cb returns non-zero. Free everything. Must not crash on books without all-search:
+   if `eb_have_all_search(book)` is false return 0.
+2. Rust (`src/lib.rs` + optionally `src/ft.rs`):
+   - `pub fn ft_build(book_path: &str, db_path: &str) -> Result<usize, String>`
+     creates the SQLite file, `CREATE VIRTUAL TABLE entries USING fts5(heading, body, tokenize='trigram')`
+     plus `CREATE TABLE meta(book TEXT, title TEXT)`, inserts every entry inside one transaction
+     (insert in batches of 1000), returns the entry count. Overwrite an existing db file (remove first).
+   - `pub fn ft_search(db_path: &str, query: &str, limit: i32) -> Result<Vec<(String, String)>, String>`
+     returns (heading, body) pairs. If `query.chars().count() >= 3` use FTS MATCH with the query
+     double-quoted (escape inner `"` by doubling); otherwise fall back to
+     `LIKE '%'||?||'%'` on body LIMIT ?. ORDER by rank for MATCH.
+3. Bins for verification:
+   - `core/src/bin/ftbuild.rs <book_path> <db_path>`: prints entry count, elapsed, db file size.
+   - `core/src/bin/ftsearch.rs <db_path> <query> [limit]`: prints hit count and the first 3 hits' headings.
+4. Document the new C prototype and the two Rust functions in `core/API.md`.
+
+## Verify (must all pass)
+```
+cd core && cargo build --release
+./target/release/ftbuild "$HOME/Dictionaries/epwing/1.Kokugo/Kojien" /tmp/ft_kojien.db
+./target/release/ftsearch /tmp/ft_kojien.db 政治原理 5      # must be >0 hits
+./target/release/ftsearch /tmp/ft_kojien.db 民主 5          # 2-char query -> LIKE fallback, >0 hits
+./target/release/gaiji | head -3                            # existing bin still works
+```
+Report: build time, db size, hit counts, timing of ftsearch, commit hash.
+Commit: `git add -A && git commit -m "core: full-text index (FTS5 trigram) + entry enumeration"`.

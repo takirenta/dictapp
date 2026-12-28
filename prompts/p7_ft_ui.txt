@@ -1,0 +1,66 @@
+# Task: wire full-text search into the app (C ABI exports + SwiftUI controls)
+
+Repo (worktree root = cwd): dictapp. You may edit:
+- `core/src/lib.rs` (append C ABI exports), `core/API.md`
+- `app/Sources/CEBP/include/cebp.h` (add prototypes)
+- `app/Sources/DictApp/DictApp.swift`
+Do NOT touch Cargo.toml, scripts/, README, existing core logic.
+
+## Context
+- core/src/lib.rs already has (Rust):
+    pub fn ft_build(book_path: &str, db_path: &str) -> Result<usize, String>   // builds FTS5 trigram db
+    pub fn ft_search(db_path: &str, query: &str, limit: i32) -> Result<Vec<(String, String)>, String>  // (heading, body)
+  and an existing `#[no_mangle] pub extern "C" fn scan_books_c(...)` you can copy the pattern from
+  (CString / CStr handling).
+- Measured: 広辞苑 index build 18.7s / 246,858 entries / db 354MB; query ~2-5ms.
+- app/Sources/DictApp/DictApp.swift (SwiftUI, macOS 13+) currently has:
+  `DictModel` @MainActor with query/method/searchAll/dicts/selected/hits/status/folder,
+  `search()` (single dict OR all-dicts via nonisolated static searchAllBooks + generation counter),
+  `scheduleSearch()` 250ms debounce, `Segment` .text(String)/.image(Data), `Hit {heading, segments, dictTitle}`,
+  `DictInfo {path, title}`, ContentView (sidebar filter+List, detail search bar with TextField,
+  segmented method picker, 全辞書 checkbox, status line, grouped/flat results), Settings scene exists.
+- Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`, and
+  `cd core && cargo build --release` (produces app-linked static lib at core/target/release/libdictcore.a).
+
+## Requirements
+1. **C ABI** in core/src/lib.rs:
+   ```rust
+   #[no_mangle] pub extern "C" fn ft_build_c(book_path: *const c_char, db_path: *const c_char,
+       err: *mut c_char, errsz: c_int) -> c_int        // >=0 entries, -1 on error (err filled, NUL-terminated)
+   #[no_mangle] pub extern "C" fn ft_search_c(db_path: *const c_char, query: *const c_char, limit: c_int,
+       out: *mut c_char, outsz: c_int) -> c_int        // >=0 hit count, -1 on error
+   ```
+   ft_search_c writes lines `heading\tbody\n` into `out` (replace any '\n' or '\t' inside heading/body
+   with a single space), NUL-terminated, truncated cleanly at outsz (never split a UTF-8 char or a line).
+   Add both prototypes to cebp.h and document in core/API.md.
+2. **Swift model**
+   - `@Published var fullText = false { didSet { scheduleSearch() } }`.
+   - Index location: `~/Library/Application Support/DictApp/ft/<16-hex FNV-1a hash of the book path>.sqlite`
+     (create the directory if needed).
+   - When `fullText == true`, `search()` must query the selected dictionary's index with `ft_search_c`
+     (limit 100) instead of the heading search. If the index file is missing: `hits = []` and
+     status = `"全文索引は未作成（ツールバーから作成）"`.
+     Results: `Hit(heading: heading, segments: [.text(body-with-[[G:x:y]]-markers-stripped)], dictTitle: title)`.
+     Status: `"<count> 件 / <seconds> 秒 / <title>（全文）"`.
+     Run the query off the main thread (Task.detached + generation counter, same pattern as searchAllBooks).
+   - `func buildFullTextIndex()`: build the selected dictionary's index on a background task using
+     `ft_build_c`; set status `"索引を作成中…"` before and `"索引を作成しました: <N> 項目"` after
+     (or `"索引の作成に失敗: <err>"`). Prevent concurrent double-builds with a `isIndexing` flag.
+3. **UI**
+   - In the search bar row add a second checkbox `全文` next to `全辞書`.
+     While `全文` is on, the `全辞書` checkbox must be disabled (full-text applies to the selected dict).
+   - Add a toolbar button (detail pane .toolbar) labelled `全文索引を作成` with systemImage
+     `text.magnifyingglass`, enabled only while `fullText` is on and not indexing; disabled state when
+     the index already exists is NOT required (rebuilding is allowed).
+   - Keep everything else working (settings, history, gaiji, grouping, 該当なし).
+4. macOS 13 APIs only.
+
+## Verify
+```
+cd core && cargo build --release          # must succeed
+cd app  && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # must succeed
+```
+Optional smoke test: `core/target/release/ftbuild` + `ftsearch` still work.
+Do NOT launch the GUI.
+Commit: `git add -A && git commit -m "core+app: full-text search (index build, C ABI, UI toggle)"`.
+Report: diff stat, build tails, commit hash.
