@@ -2004,7 +2004,7 @@ struct ContentView: View {
             let title = normalizedHeading(hit.heading)
             copyToPasteboard("> **\(title)**（\(hit.dictTitle)）\n>\n" + quoted)
         }
-        showToast("引用をコピーしました")
+        showToast("コピーしました")
     }
 
 
@@ -2270,7 +2270,7 @@ struct ContentView: View {
                     .foregroundStyle(p.text3)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Text("↑↓ 候補 ・ ←→ 辞書 ・ ⌘C 引用 ・ ⌘D お気に入り")
+                Text("↑↓ 候補 ・ ←→ 辞書 ・ ⌘C コピー ・ ⌘D お気に入り")
                     .font(.system(size: 10))
                     .foregroundStyle(p.text3.opacity(0.8))
                     .lineLimit(1)
@@ -2599,7 +2599,7 @@ struct ContentView: View {
 
     /// Split button: pill copies the citation; the chevron opens a small menu (plain citation / body only).
     private func citationControls(_ hit: Hit, palette p: DSPalette) -> some View {
-        PillButton(title: "引用をコピー", primary: true, palette: p) {
+        PillButton(title: "コピー", primary: true, palette: p) {
             copyCitation(hit)
         }
     }
@@ -3150,7 +3150,7 @@ private struct PaletteView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             Rectangle().fill(p.hairline).frame(height: 1)
             HStack(spacing: 0) {
-                Text("↑↓ 候補 ・ ←→ 辞書 ・ ⏎ 引用をコピー ・ esc 閉じる")
+                Text("↑↓ 候補 ・ ←→ 辞書 ・ ⏎ コピー ・ esc 閉じる")
                 if !SelectionReader.isTrusted {
                     Text("・選択テキスト自動入力にはアクセシビリティ許可")
                 }
