@@ -98,9 +98,13 @@ MDict（.mdx）は `~/Dictionaries/mdict_extracted` に展開して置きます�
 - EB Library（libeb）— Copyright (c) Motoyuki Kasahara。EPWING 処理の基盤（静的リンク）
 - コトノコ（Kotonoko）— Copyright 1998-2012 Atsushi Tagami。libeb の macOS/arm64 向けビルド修正を利用
 
-## 謝辞
+## 関連プロジェクト
 
-EPWING 辞書ビューアの事実上の標準を作った EBMac / EBWin / EBPocket（EB シリーズ）の作者、石田裕久（Hirohisa Ishida）氏に敬意を表します。本アプリは氏のコードを使用していませんが、その存在がこの分野の基準になっています。
+- qolibri — Qt 製の EPWING ビューア（GPL-2.0、現在も開発継続中）: https://github.com/mvf/qolibri
+- コトノコ（Kotonoko）— かつての macOS 向け EPWING ビューア（BSD-3-Clause）
+- EBWin / EBMac / EBPocket（EB シリーズ）— EPWING ビューアの草分け
+
+本アプリのコードは上記いずれの実装からも流用していません（libeb・wodix の OSS のみ利用）。
 
 ## ライセンス
 

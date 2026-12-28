@@ -1,0 +1,90 @@
+# Task: pure mechanical split of the 3,509-line single file into 9 Swift files
+
+Repo (worktree root = cwd): dictapp. Edit ONLY files under `app/Sources/DictApp/`.
+Do NOT touch core/, scripts/, cebp.h, Package.swift, README, and DO NOT change any logic/UI/behavior.
+
+## Context
+`app/Sources/DictApp/DictApp.swift` (3,509 lines) contains everything. Top-level declarations
+(verified by grep, line numbers from current main):
+
+| line | decl |
+|---|---|
+| 8 | `enum SelectionReader` |
+| 49 | `enum Segment: Sendable` |
+| 55 | `struct Hit: Identifiable, Sendable` |
+| 62 | `enum NoteTemplate` |
+| 118 | `enum NoteWriter` |
+| 255 | `struct Candidate: Identifiable` |
+| 262 | `struct DictInfo: Identifiable, Hashable, Sendable` |
+| 270 | `struct AllSearchResult: Sendable` |
+| 275 | `enum FullTextBuildResult: Sendable` |
+| 280 | `struct HistoryItem: Codable, Identifiable, Equatable` |
+| 288 | `final class SearchHistoryStore: ObservableObject` |
+| 361 | `struct Favorite: Codable, Identifiable, Equatable` |
+| 369 | `enum FavoritesExport` |
+| 398 | `final class FavoritesStore: ObservableObject` |
+| 453 | `final class DictModel: ObservableObject` |
+| 1033 | `struct DictApp: App` (@main) |
+| 1075 | `struct ReadingModeCommands: Commands` |
+| 1099 | `struct SettingsView: View` |
+| 1241 | `func highlighted(...)` (top-level helper) |
+| 1278 | `enum DS` |
+| 1321 | `extension Color` |
+| 1330 | `struct DSPalette` |
+| 1371 | `private struct PillButton: View` |
+| 1400 | `private struct ToolbarButton: View` |
+| 1438 | `private struct CandidateRowView: View` |
+| 1516 | `private struct FavoriteRowView: View` |
+| 1558 | `private struct HistoryRowView: View` |
+| 1607 | `private struct DictChipView: View` |
+| 1637 | `private struct RefChipView: View` |
+| 1666 | `private struct DictPickerRow: View` |
+| 1701 | `private struct DictPickerFooter: View` |
+| 1726 | `private struct DictionaryPickerView: View` |
+| 1789 | `private struct KeyMonitorView: NSViewRepresentable` |
+| 1803 | `private final class KeyMonitorNSView: NSView` |
+| 1841 | `enum LeftTab` |
+| 1852 | `struct ContentView: View` |
+| 2961 | `enum HotKey` |
+| 3005 | `struct PaletteCandidate: Identifiable` |
+| 3012 | `final class PaletteModel: ObservableObject` |
+| 3200 | `final class PalettePanel: NSPanel` |
+| 3206 | `final class PaletteController` |
+| 3266 | `private struct PaletteView: View` |
+
+## Target files (all in `app/Sources/DictApp/`)
+
+1. `DictApp.swift` — keep: imports, `struct DictApp: App` (@main), `ReadingModeCommands`.
+2. `Models.swift` — Segment, Hit, Candidate, DictInfo, AllSearchResult, FullTextBuildResult,
+   HistoryItem, Favorite, PaletteCandidate.
+3. `NoteWriter.swift` — NoteTemplate, NoteWriter, FavoritesExport.
+4. `Stores.swift` — SearchHistoryStore, FavoritesStore.
+5. `DictModel.swift` — DictModel.
+6. `DesignSystem.swift` — `highlighted(...)` helper, DS, extension Color, DSPalette.
+7. `Components.swift` — PillButton, ToolbarButton, CandidateRowView, FavoriteRowView, HistoryRowView,
+   DictChipView, RefChipView, DictPickerRow, DictPickerFooter, DictionaryPickerView,
+   KeyMonitorView, KeyMonitorNSView.
+8. `ContentView.swift` — LeftTab, ContentView.
+9. `SettingsView.swift` — SettingsView.
+10. `Palette.swift` — SelectionReader, HotKey, PaletteModel, PalettePanel, PaletteController, PaletteView.
+
+## Rules
+- Cut/paste declarations verbatim (no reformatting, no renames, no behavior changes).
+- Change `private struct X` → `struct X` (and `private final class` → `final class`) ONLY for declarations that
+  must be visible across files. Keep `private` on members/methods inside types as they are (or change to
+  internal only if the compiler demands it because another file calls them — ideally nothing calls them).
+- Each new file starts with the minimal imports it needs (`import SwiftUI`, `import AppKit`,
+  `import Foundation`, `import Combine`, etc. — copy whatever the original file imported that applies).
+  Check what the original imports (top of DictApp.swift) and reuse.
+- Extension methods on types stay with their type (e.g. `extension Hit` helpers → same file as Hit if they were
+  `private extension`/`extension` blocks; grep for `extension ` top-level and keep each with its base type).
+- The result must compile: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`.
+- Also confirm: no duplicate top-level symbol across files (`grep -rn "^struct X" ...`).
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build     # 0 errors
+wc -l Sources/DictApp/*.swift
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "refactor: split DictApp.swift into 9 focused files (no behavior change)"`.
+Report: per-file line counts, build tail, commit hash, any `private` access changes you had to make.
