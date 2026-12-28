@@ -1037,6 +1037,7 @@ struct ContentView: View {
     @State private var historyHovering = false
     @State private var dictHovering = false
     @State private var toastMessage: String?
+    @State private var showCitationMenu = false
     @State private var toastSerial = 0
 
     @AppStorage("fontSize") private var fontSize: Double = 13
@@ -1205,7 +1206,7 @@ struct ContentView: View {
         if flags == [.command] {
             if chars == "c" {
                 guard !editingText, let hit = currentHit else { return false }
-                copyBody(hit)
+                copyCitation(hit)
                 return true
             }
             if chars.count == 1, let digit = Int(chars), digit >= 1, digit <= 9 {
@@ -1294,9 +1295,10 @@ struct ContentView: View {
         }
     }
 
-    private func copyCitation(_ hit: Hit) {
+    private func copyCitation(_ hit: Hit, format: String? = nil) {
+        let fmt = format ?? citationFormat
         let body = plainBody(for: hit)
-        if citationFormat == "plain" {
+        if fmt == "plain" {
             copyToPasteboard(body + "\n――" + hit.dictTitle)
         } else {
             let quoted = body
@@ -1612,14 +1614,40 @@ struct ContentView: View {
         .background(p.surface)
     }
 
-    private func actionRow(_ hit: Hit, palette p: DSPalette) -> some View {
-        HStack(spacing: DS.sp8) {
+    /// Split button: pill copies the citation; the chevron opens a small menu (plain citation / body only).
+    private func citationControls(_ hit: Hit, palette p: DSPalette) -> some View {
+        HStack(spacing: DS.sp4) {
             PillButton(title: "引用をコピー", primary: true, palette: p) {
                 copyCitation(hit)
             }
-            PillButton(title: "コピー", primary: false, palette: p) {
-                copyBody(hit)
+            Button {
+                showCitationMenu = true
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 26, height: DS.controlH)
+                    .background(Capsule().fill(p.accent))
+                    .contentShape(Capsule())
             }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showCitationMenu, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Button("引用をコピー（Markdown）") { copyCitation(hit, format: "markdown"); showCitationMenu = false }
+                    Button("引用をコピー（プレーン）") { copyCitation(hit, format: "plain"); showCitationMenu = false }
+                    Divider()
+                    Button("本文だけコピー") { copyBody(hit); showCitationMenu = false }
+                }
+                .buttonStyle(.borderless)
+                .padding(DS.sp8)
+                .frame(minWidth: 220, alignment: .leading)
+            }
+        }
+    }
+
+    private func actionRow(_ hit: Hit, palette p: DSPalette) -> some View {
+        HStack(spacing: DS.sp8) {
+            citationControls(hit, palette: p)
             PillButton(title: "単語ノート", primary: false, palette: p) {
                 addNoteAction(hit)
             }
