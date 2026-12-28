@@ -14,6 +14,13 @@ struct Hit: Identifiable, Sendable {
     let dictTitle: String
 }
 
+struct Candidate: Identifiable {
+    let heading: String
+    let hits: [Hit]
+
+    var id: String { heading }
+}
+
 struct DictInfo: Identifiable, Hashable, Sendable {
     let id = UUID()
     let path: String
@@ -87,7 +94,7 @@ final class DictModel: ObservableObject {
     @Published var method = 0 {
         didSet { scheduleSearch() }
     }
-    @Published var searchAll = false {
+    @Published var searchAll = true {
         didSet { scheduleSearch() }
     }
     @Published var fullText = false {
@@ -262,6 +269,8 @@ final class DictModel: ObservableObject {
             switch result {
             case .success(let count):
                 self.status = "索引を作成しました: \(count) 項目"
+                self.fullText = true
+                self.searchNow()
             case .failure(let message):
                 self.status = "索引の作成に失敗: \(message)"
             }
@@ -378,6 +387,53 @@ final class DictModel: ObservableObject {
         return AllSearchResult(hits: out, booksWithHits: booksWithHits)
     }
 
+    /// Levenshtein edit distance between two strings (Character-based).
+    nonisolated static func levenshtein(_ a: String, _ b: String) -> Int {
+        let aa = Array(a)
+        let bb = Array(b)
+        if aa.isEmpty { return bb.count }
+        if bb.isEmpty { return aa.count }
+        var prev = Array(0...bb.count)
+        var cur = [Int](repeating: 0, count: bb.count + 1)
+        for i in 1...aa.count {
+            cur[0] = i
+            for j in 1...bb.count {
+                let cost = aa[i - 1] == bb[j - 1] ? 0 : 1
+                let a = prev[j] + 1
+                let b = cur[j - 1] + 1
+                let c = prev[j - 1] + cost
+                cur[j] = min(min(a, b), c)
+            }
+            swap(&prev, &cur)
+        }
+        return prev[bb.count]
+    }
+
+    /// Prefix-search suggestions for a no-hit query (2-char prefix, falling back to 1 char).
+    nonisolated static func suggestions(dicts: [DictInfo], query: String, limit: Int = 5) -> [String] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard q.count >= 2, !dicts.isEmpty else { return [] }
+        let prefixes = [String(q.prefix(2)), String(q.prefix(1))]
+        var seen = Set<String>()
+        var out: [String] = []
+        for prefix in prefixes {
+            if Task.isCancelled { break }
+            let result = searchAllBooks(dicts: dicts, query: prefix, method: 0)
+            for hit in result.hits.prefix(200) {
+                let h = hit.heading
+                if h == q || seen.contains(h) { continue }
+                seen.insert(h)
+                let distance = levenshtein(h, q)
+                if distance >= 1 && distance <= 2 {
+                    out.append(h)
+                    if out.count >= limit { return out }
+                }
+            }
+            if !out.isEmpty { break }
+        }
+        return out
+    }
+
     /// Remove a leading duplicate of the heading line from the entry body.
     nonisolated static func stripLeadingHeading(_ body: String, heading: String) -> String {
         let h = heading.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -430,6 +486,9 @@ struct DictApp: App {
             ContentView()
         }
         .defaultSize(width: 1040, height: 640)
+        .commands {
+            ReadingModeCommands()
+        }
 
         Settings {
             SettingsView()
@@ -437,10 +496,24 @@ struct DictApp: App {
     }
 }
 
+struct ReadingModeCommands: Commands {
+    @AppStorage("readingMode") private var readingMode = false
+
+    var body: some Commands {
+        CommandMenu("表示") {
+            Button("読書モード") {
+                readingMode.toggle()
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+        }
+    }
+}
+
 struct SettingsView: View {
-    @AppStorage("fontSize") private var fontSize: Double = 15
+    @AppStorage("fontSize") private var fontSize: Double = 13
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("paper") private var paper = "default"
+    @AppStorage("readingMode") private var readingMode = false
     @StateObject private var history = SearchHistoryStore.shared
 
     var body: some View {
@@ -463,6 +536,7 @@ struct SettingsView: View {
                     Text("セピア").tag("sepia")
                     Text("ダーク").tag("dark")
                 }
+                Toggle("読書モード", isOn: $readingMode)
             }
             Section("検索履歴") {
                 if history.queries.isEmpty {
@@ -524,7 +598,7 @@ enum DS {
     static let body: CGFloat = 13
     static let read: CGFloat = 15
     static let title: CGFloat = 22
-    static let large: CGFloat = 28
+    static let large: CGFloat = 20
 
     // Metrics
     static let controlH: CGFloat = 30
@@ -669,14 +743,15 @@ private struct ToolbarButton: View {
     }
 }
 
-private struct HitRowView: View {
-    let hit: Hit
+private struct CandidateRowView: View {
+    let candidate: Candidate
     let selected: Bool
     let palette: DSPalette
     let action: () -> Void
     @State private var hovering = false
 
     private var snippet: String {
+        guard let hit = candidate.hits.first else { return "" }
         var raw = hit.segments.compactMap { segment -> String? in
             if case .text(let value) = segment { return value }
             return nil
@@ -693,20 +768,26 @@ private struct HitRowView: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: DS.sp4) {
-                Text(hit.heading)
-                    .font(.system(size: DS.body, weight: .semibold))
-                    .foregroundStyle(palette.text)
-                    .lineLimit(1)
-                Text(hit.dictTitle)
-                    .font(.system(size: DS.caption))
-                    .foregroundStyle(palette.text2)
-                    .lineLimit(1)
+                HStack(alignment: .firstTextBaseline, spacing: DS.sp8) {
+                    Text(candidate.heading)
+                        .font(.system(size: DS.body, weight: .semibold))
+                        .foregroundStyle(palette.text)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if candidate.hits.count > 1 {
+                        Text("\(candidate.hits.count)冊")
+                            .font(.system(size: DS.caption, weight: .medium))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(palette.accentSoft))
+                    }
+                }
                 Text(snippet)
                     .font(.system(size: DS.caption))
                     .foregroundStyle(palette.text3)
-                    .lineLimit(2)
+                    .lineLimit(1)
                     .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, DS.sp12)
             .padding(.horizontal, DS.sp16)
@@ -720,6 +801,36 @@ private struct HitRowView: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(palette.hairline).frame(height: 1)
         }
+    }
+}
+
+private struct DictChipView: View {
+    let title: String
+    let selected: Bool
+    let palette: DSPalette
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: DS.caption, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? palette.accent : palette.text2)
+                .lineLimit(1)
+                .padding(.horizontal, DS.sp12)
+                .frame(height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 999, style: .continuous)
+                        .fill(selected ? palette.accentSoft : (hovering ? palette.rowHover : palette.surface))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 999, style: .continuous)
+                        .stroke(selected ? palette.accent.opacity(0.6) : palette.hairline, lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 999, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 
@@ -846,12 +957,65 @@ private struct DictionaryPickerView: View {
 
 // MARK: - Content view
 
+private struct KeyMonitorView: NSViewRepresentable {
+    let onKeyDown: (NSEvent) -> Bool
+
+    func makeNSView(context: Context) -> KeyMonitorNSView {
+        let view = KeyMonitorNSView()
+        view.onKeyDown = onKeyDown
+        return view
+    }
+
+    func updateNSView(_ nsView: KeyMonitorNSView, context: Context) {
+        nsView.onKeyDown = onKeyDown
+    }
+}
+
+private final class KeyMonitorNSView: NSView {
+    var onKeyDown: ((NSEvent) -> Bool)?
+    private var monitor: Any?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            installMonitor()
+        } else {
+            removeMonitor()
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { removeMonitor() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    private func installMonitor() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let onKeyDown = self.onKeyDown else { return event }
+            return onKeyDown(event) ? nil : event
+        }
+    }
+
+    private func removeMonitor() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+    }
+}
+
 struct ContentView: View {
     @StateObject private var model = DictModel()
     @StateObject private var history = SearchHistoryStore.shared
     @State private var filter = ""
-    @State private var selectedHitID: UUID?
-    @State private var selectedHitKey: String?
+    @State private var selectedHeading: String?
+    @State private var selectedDict: String?
+    @State private var suggestions: [String] = []
     @State private var showDictPicker = false
     @FocusState private var queryFocused: Bool
     @State private var historyHovering = false
@@ -859,9 +1023,10 @@ struct ContentView: View {
     @State private var toastMessage: String?
     @State private var toastSerial = 0
 
-    @AppStorage("fontSize") private var fontSize: Double = 15
+    @AppStorage("fontSize") private var fontSize: Double = 13
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("paper") private var paper = "default"
+    @AppStorage("readingMode") private var readingMode = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var preferredScheme: ColorScheme? {
@@ -889,29 +1054,135 @@ struct ContentView: View {
         return model.dicts.first(where: { $0.path == path })?.title ?? "辞書を選択"
     }
 
-    private var currentHit: Hit? {
-        if let id = selectedHitID, let hit = model.hits.first(where: { $0.id == id }) {
-            return hit
+    private var candidates: [Candidate] {
+        let trimmed = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var order: [String] = []
+        var groups: [String: [Hit]] = [:]
+        for hit in model.hits {
+            if groups[hit.heading] == nil { order.append(hit.heading) }
+            groups[hit.heading, default: []].append(hit)
         }
-        return model.hits.first
+        var indexed = order.enumerated().map { index, heading in
+            (candidate: Candidate(heading: heading, hits: groups[heading] ?? []), index: index)
+        }
+        indexed.sort { lhs, rhs in
+            let lhsExact = lhs.candidate.heading == trimmed
+            let rhsExact = rhs.candidate.heading == trimmed
+            if lhsExact != rhsExact { return lhsExact }
+            if lhs.candidate.heading != rhs.candidate.heading {
+                return lhs.candidate.heading < rhs.candidate.heading
+            }
+            return lhs.index < rhs.index
+        }
+        return indexed.map(\.candidate)
     }
 
-    private func hitKey(_ hit: Hit) -> String {
-        hit.dictTitle + "\u{1F}" + hit.heading
+    private var currentCandidate: Candidate? {
+        if let heading = selectedHeading,
+           let match = candidates.first(where: { $0.heading == heading }) {
+            return match
+        }
+        return candidates.first
+    }
+
+    private var currentHit: Hit? {
+        guard let candidate = currentCandidate else { return nil }
+        if let dict = selectedDict,
+           let match = candidate.hits.first(where: { $0.dictTitle == dict }) {
+            return match
+        }
+        return candidate.hits.first
     }
 
     private func syncSelection() {
-        guard let first = model.hits.first else {
-            selectedHitID = nil
-            selectedHitKey = nil
+        let list = candidates
+        guard !list.isEmpty else {
+            selectedHeading = nil
+            selectedDict = nil
             return
         }
-        if let key = selectedHitKey, let match = model.hits.first(where: { hitKey($0) == key }) {
-            selectedHitID = match.id
+        if let heading = selectedHeading,
+           let candidate = list.first(where: { $0.heading == heading }) {
+            if let dict = selectedDict,
+               candidate.hits.contains(where: { $0.dictTitle == dict }) {
+                return
+            }
+            selectedDict = candidate.hits.first?.dictTitle
             return
         }
-        selectedHitID = first.id
-        selectedHitKey = hitKey(first)
+        let first = list[0]
+        selectedHeading = first.heading
+        selectedDict = first.hits.first?.dictTitle
+    }
+
+    private func moveCandidate(_ delta: Int) -> Bool {
+        let list = candidates
+        guard !list.isEmpty else { return false }
+        let currentIndex = list.firstIndex(where: { $0.heading == selectedHeading }) ?? 0
+        let newIndex = min(max(currentIndex + delta, 0), list.count - 1)
+        if newIndex != currentIndex || selectedHeading == nil {
+            let candidate = list[newIndex]
+            selectedHeading = candidate.heading
+            selectedDict = candidate.hits.first?.dictTitle
+        }
+        return true
+    }
+
+    private func moveDict(_ delta: Int) -> Bool {
+        guard let candidate = currentCandidate, !candidate.hits.isEmpty else { return false }
+        let currentIndex = candidate.hits.firstIndex(where: { $0.dictTitle == selectedDict }) ?? 0
+        let newIndex = min(max(currentIndex + delta, 0), candidate.hits.count - 1)
+        selectedDict = candidate.hits[newIndex].dictTitle
+        return true
+    }
+
+    private func handleKey(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let chars = (event.charactersIgnoringModifiers ?? "").lowercased()
+        let editingText = NSApp.keyWindow?.firstResponder is NSTextView
+
+        if flags == [.command, .shift] {
+            if chars == "c" {
+                guard let hit = currentHit else { return false }
+                copyCitation(hit)
+                return true
+            }
+            if chars == "n" {
+                guard let hit = currentHit else { return false }
+                addNoteAction(hit)
+                return true
+            }
+        }
+
+        if flags == [.command] {
+            if chars == "c" {
+                guard !editingText, let hit = currentHit else { return false }
+                copyBody(hit)
+                return true
+            }
+            if chars.count == 1, let digit = Int(chars), digit >= 1, digit <= 9 {
+                guard let candidate = currentCandidate,
+                      candidate.hits.indices.contains(digit - 1) else { return false }
+                selectedDict = candidate.hits[digit - 1].dictTitle
+                return true
+            }
+        }
+
+        if flags.isEmpty && !editingText {
+            switch event.keyCode {
+            case 126:
+                return moveCandidate(-1)
+            case 125:
+                return moveCandidate(1)
+            case 123:
+                return moveDict(-1)
+            case 124:
+                return moveDict(1)
+            default:
+                break
+            }
+        }
+        return false
     }
 
     private func plainBody(for hit: Hit) -> String {
@@ -973,6 +1244,21 @@ struct ContentView: View {
         withAnimation(.easeOut(duration: 0.15)) {
             toastMessage = message
         }
+    }
+
+    private func copyCitation(_ hit: Hit) {
+        copyToPasteboard(plainBody(for: hit) + "\n――" + hit.dictTitle)
+        showToast("引用をコピーしました")
+    }
+
+    private func copyBody(_ hit: Hit) {
+        copyToPasteboard(plainBody(for: hit))
+        showToast("コピーしました")
+    }
+
+    private func addNoteAction(_ hit: Hit) {
+        appendNote(for: hit)
+        showToast("単語ノートに追加しました")
     }
 
     private func chipToggle(_ title: String, isOn: Binding<Bool>, disabled: Bool = false, palette p: DSPalette) -> some View {
@@ -1156,29 +1442,44 @@ struct ContentView: View {
 
     private func resultsPane(_ p: DSPalette) -> some View {
         VStack(spacing: 0) {
-            Text(model.status)
-                .font(.system(size: DS.caption))
-                .foregroundStyle(p.text3)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .padding(.horizontal, DS.sp16)
-                .padding(.vertical, DS.sp12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(p.hairline).frame(height: 1)
-                }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.status)
+                    .font(.system(size: DS.caption))
+                    .foregroundStyle(p.text3)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text("↑↓ 候補 ・ ←→ 辞書 ・ ⌘⇧C 引用")
+                    .font(.system(size: 10))
+                    .foregroundStyle(p.text3.opacity(0.8))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, DS.sp16)
+            .padding(.vertical, DS.sp12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(p.hairline).frame(height: 1)
+            }
 
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(model.hits) { hit in
-                        HitRowView(
-                            hit: hit,
-                            selected: selectedHitID == hit.id,
-                            palette: p
-                        ) {
-                            selectedHitID = hit.id
-                            selectedHitKey = hitKey(hit)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(candidates) { candidate in
+                            CandidateRowView(
+                                candidate: candidate,
+                                selected: selectedHeading == candidate.heading,
+                                palette: p
+                            ) {
+                                selectedHeading = candidate.heading
+                                selectedDict = candidate.hits.first?.dictTitle
+                            }
+                            .id(candidate.heading)
                         }
+                    }
+                }
+                .onChange(of: selectedHeading) { heading in
+                    guard let heading else { return }
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        proxy.scrollTo(heading, anchor: .center)
                     }
                 }
             }
@@ -1196,9 +1497,34 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func readerContent(_ hit: Hit, palette p: DSPalette) -> some View {
+    private func dictTabs(_ candidate: Candidate, palette p: DSPalette) -> some View {
+        let chips = HStack(spacing: DS.sp8) {
+            ForEach(candidate.hits) { hit in
+                DictChipView(
+                    title: hit.dictTitle,
+                    selected: (selectedDict ?? candidate.hits.first?.dictTitle) == hit.dictTitle,
+                    palette: p
+                ) {
+                    selectedDict = hit.dictTitle
+                }
+            }
+        }
+        return Group {
+            if candidate.hits.count > 6 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    chips
+                }
+            } else {
+                chips
+            }
+        }
+    }
+
+    private func readerContent(_ candidate: Candidate, _ hit: Hit, palette p: DSPalette) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                dictTabs(candidate, palette: p)
+                    .padding(.bottom, DS.sp16)
                 Text(hit.dictTitle.uppercased())
                     .font(.system(size: DS.caption, weight: .semibold))
                     .foregroundStyle(p.accent)
@@ -1211,9 +1537,9 @@ struct ContentView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, DS.sp8)
                 renderedText(hit.segments)
-                    .font(.system(size: fontSize))
+                    .font(.system(size: readingMode ? 15 : fontSize))
                     .foregroundStyle(p.text)
-                    .lineSpacing(fontSize * 0.85)
+                    .lineSpacing(readingMode ? fontSize * 0.85 : fontSize * 0.65)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, DS.sp24)
@@ -1231,16 +1557,13 @@ struct ContentView: View {
     private func actionRow(_ hit: Hit, palette p: DSPalette) -> some View {
         HStack(spacing: DS.sp8) {
             PillButton(title: "引用をコピー", primary: true, palette: p) {
-                copyToPasteboard(plainBody(for: hit) + "\n――" + hit.dictTitle)
-                showToast("引用をコピーしました")
+                copyCitation(hit)
             }
             PillButton(title: "コピー", primary: false, palette: p) {
-                copyToPasteboard(plainBody(for: hit))
-                showToast("コピーしました")
+                copyBody(hit)
             }
             PillButton(title: "単語ノート", primary: false, palette: p) {
-                appendNote(for: hit)
-                showToast("単語ノートに追加しました")
+                addNoteAction(hit)
             }
             Spacer(minLength: 0)
         }
@@ -1251,15 +1574,100 @@ struct ContentView: View {
         .padding(.top, DS.sp32)
     }
 
+    private var selectedFullTextIndexExists: Bool {
+        guard let path = model.selected else { return false }
+        return FileManager.default.fileExists(atPath: DictModel.fullTextIndexURL(for: path).path)
+    }
+
+    private func noHitPanel(_ p: DSPalette) -> some View {
+        let trimmed = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasIndex = selectedFullTextIndexExists
+        return VStack(spacing: DS.sp12) {
+            Text("見つかりません")
+                .font(.system(size: DS.title, weight: .semibold))
+                .foregroundStyle(p.text)
+            Text("「\(trimmed)」")
+                .font(.system(size: DS.body))
+                .foregroundStyle(p.text2)
+                .lineLimit(1)
+            VStack(spacing: DS.sp8) {
+                if model.method != 0 {
+                    PillButton(title: "前方一致で探す", primary: true, palette: p) {
+                        model.method = 0
+                        model.searchNow()
+                    }
+                }
+                if hasIndex {
+                    PillButton(title: "全文検索で探す", primary: model.method == 0, palette: p) {
+                        model.fullText = true
+                        model.searchNow()
+                    }
+                } else {
+                    PillButton(title: "全文索引を作成して探す", primary: model.method == 0, palette: p) {
+                        model.buildFullTextIndex()
+                    }
+                    .disabled(model.isIndexing)
+                }
+            }
+            .padding(.top, DS.sp4)
+
+            if !suggestions.isEmpty {
+                VStack(spacing: DS.sp8) {
+                    Text("もしかして:")
+                        .font(.system(size: DS.caption))
+                        .foregroundStyle(p.text3)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: DS.sp8)], alignment: .center, spacing: DS.sp8) {
+                        ForEach(suggestions, id: \.self) { suggestion in
+                            Button {
+                                model.setQueryAndSearch(suggestion)
+                            } label: {
+                                Text(suggestion)
+                                    .font(.system(size: DS.caption, weight: .medium))
+                                    .foregroundStyle(p.text)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, DS.sp12)
+                                    .frame(height: 26)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 999, style: .continuous)
+                                            .fill(p.surface)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 999, style: .continuous)
+                                            .stroke(p.hairline, lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.top, DS.sp16)
+            }
+        }
+        .padding(DS.sp32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(p.surface)
+        .task(id: trimmed) {
+            suggestions = []
+            guard trimmed.count >= 2 else { return }
+            let dicts = model.dicts
+            guard !dicts.isEmpty else { return }
+            let found = await Task.detached(priority: .userInitiated) {
+                DictModel.suggestions(dicts: dicts, query: trimmed)
+            }.value
+            guard !Task.isCancelled else { return }
+            suggestions = found
+        }
+    }
+
     @ViewBuilder
     private func readerPane(_ p: DSPalette) -> some View {
         let trimmed = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             emptyState("語を入力して検索", palette: p)
         } else if model.hits.isEmpty {
-            emptyState("該当なし", palette: p)
-        } else if let hit = currentHit {
-            readerContent(hit, palette: p)
+            noHitPanel(p)
+        } else if let candidate = currentCandidate, let hit = currentHit {
+            readerContent(candidate, hit, palette: p)
         } else {
             emptyState("", palette: p)
         }
@@ -1306,6 +1714,10 @@ struct ContentView: View {
         }
         .frame(minWidth: 900, minHeight: 560)
         .background(p.bg)
+        .background(
+            KeyMonitorView(onKeyDown: { event in handleKey(event) })
+                .allowsHitTesting(false)
+        )
         .preferredColorScheme(preferredScheme)
         .task {
             model.scan()
