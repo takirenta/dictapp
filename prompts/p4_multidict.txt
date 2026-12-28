@@ -1,0 +1,49 @@
+# Task: multi-dictionary search (search all books at once) in DictApp
+
+Repo (worktree root = cwd): dictapp. ONLY edit `app/Sources/DictApp/DictApp.swift`.
+Do NOT touch core/, Package.swift, CEBP headers, scripts/, README.
+
+## Context
+- SwiftUI macOS app, SwiftPM. Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- C API (via `import CEBP`):
+  int dict_init(void);
+  void *book_open(const char *path);
+  int book_select(void *h, int idx);
+  int book_search(void *h, int method, const char *word, int max);  // 0=prefix,1=suffix,2=exact
+  int book_hit_heading(void *h, int i, char *out, int outsz);
+  int book_hit_text(void *h, int i, char *out, int outsz);
+  int gaiji_png(void *vh, int wide, int code, char *out, int outsz);   // PNG bytes, returns len or <0
+  void book_close(void *h);
+  int scan_books_c(const char *root, char *out, int outsz);
+- Current DictApp.swift: `DictModel` (@MainActor ObservableObject) has query/method/dicts/selected/hits/status;
+  `search()` opens the selected book, searches, builds `Hit(heading:, segments:)` where
+  `enum Segment { case text(String); case image(NSImage) }`.
+  `segments(from:book:)` parses `[[G:<wide>:<code>]]` markers and calls gaiji_png → NSImage(size 14x14).
+- Measured cost: opening+selecting+searching ALL 154 books takes 0.17–0.43 s sequentially, so it is
+  fine but MUST NOT block the main thread while typing.
+
+## Requirements
+1. Add `@Published var searchAll = false { didSet { scheduleSearch() } }` to DictModel.
+2. When `searchAll == true`, `search()` must search EVERY dictionary in `dicts` (per book: max 30 hits),
+   produce hits tagged with the dictionary title, and set status like
+   `"<hits> 件 / <books with hits> 冊 / <seconds> 秒"`.
+3. Run the all-books search OFF the main thread so typing never stalls:
+   - use a generation counter (Int, main-actor only) so that stale results from an older query are dropped;
+   - the off-main function must be `nonisolated static` and touch only Sendable values
+     (convert `Segment` to carry `Data` instead of `NSImage` — `case image(Data)` — and let the view
+     build `NSImage(data:)` when rendering; make `DictInfo` and `Hit` conform to `Sendable`).
+   - do not read/write @Published properties from the background task; compute, then apply on MainActor.
+4. Cap total results at 300 hits across all books (stop early when reached) to bound memory.
+5. UI: add a checkbox `Toggle("全辞書", isOn: $model.searchAll)` next to the search-method Picker
+   (compact, `.toggleStyle(.checkbox)`, `.labelsHidden()` NOT required — keep the label visible).
+6. When `searchAll` is on, the detail list must be GROUPED by dictionary: a small secondary-color
+   section header with the dictionary title, then its hits. When off, keep the current flat list.
+   Keep the existing "該当なし" empty state and the status line.
+7. Keep the debounce (250 ms) and Enter-to-search behavior.
+
+## Verify (must pass)
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build     # must succeed, 0 errors
+```
+Do NOT launch the GUI. Then `git add -A && git commit -m "app: search across all dictionaries"`.
+Report: what changed (diff stat), build output tail, commit hash.
