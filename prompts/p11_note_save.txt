@@ -1,0 +1,87 @@
+# Task: 「ノート」 button — one note per word, template + folder picker
+
+Repo (worktree root = cwd): dictapp. ONLY edit `app/Sources/DictApp/DictApp.swift`.
+Do NOT touch core/, Package.swift, CEBP headers, scripts/, README.
+
+## Context
+- SwiftUI macOS 13+ app, single file. Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- `Hit` has `heading` (raw, may be `みんしゅ‐しゅぎ【民主主義】`), `dictTitle`, `segments`.
+- ContentView helpers: `normalizedHeading(_:)`, `cleanHeading(_:)`, `plainBody(for:) -> String` (markers stripped),
+  `copyToPasteboard`, `showToast`, `citationControls(_:palette:)` (引用をコピー pill + ▾ popover),
+  action row currently = citationControls + favorite toggle pill (★お気に入り/★お気に入り済み, ⌘D).
+- SettingsView (Form) has sections 表示 / 検索履歴など; @AppStorage values there.
+- Handle keys through `handleKey(_:)` (NSEvent monitor): ⌘C/⌘⇧C citation, ⌘D favorite, ⌘1..9 dict, arrows.
+- No App Sandbox (plain bundle); writing to an NSOpenPanel-chosen folder is allowed.
+
+## Requirements
+
+### 1. Settings: ノート section (@AppStorage)
+- `@AppStorage("notesFolder") var notesFolder = ""` — path of the destination folder.
+- `@AppStorage("noteTemplate") var noteTemplate = ""` — template text; empty means use the default
+  (define the default constant in code, see below).
+- In SettingsView add `Section("ノート")`:
+  - Row: 「保存先」 + the path (or 「未設定」, lineLimit 1, truncation .middle) + Button「選択…」 →
+    NSOpenPanel (canChooseDirectories true, canChooseFiles false, allowsMultipleSelection false,
+    directoryURL = current folder if set) → store `panel.url.path`; Button「解除」 → notesFolder = "".
+  - TextEditor bound to `$noteTemplate` (monospaced, height ~200) showing the effective template
+    (if empty, pre-fill with the default constant when the user first edits: simplest is to show a
+    placeholder Text of the default below the editor).
+  - Button「初期値に戻す」 → noteTemplate = "" (means default).
+  - A caption listing placeholders: `{{見出し}} {{読み}} {{辞書}} {{本文}} {{引用}} {{日付}}`.
+
+### 2. Default template (constant `NoteTemplate.default`)
+```
+---
+reading: {{読み}}
+tags: [辞書]
+added: {{日付}}
+---
+
+# {{見出し}}
+
+## {{辞書}}
+
+{{引用}}
+```
+Placeholder expansion:
+- `{{見出し}}` = `normalizedHeading(hit.heading)`
+- `{{読み}}` = the part of the raw heading BEFORE `【` when present (trimmed), else ""
+- `{{辞書}}` = hit.dictTitle
+- `{{本文}}` = plainBody(for: hit) (plain text, markers stripped)
+- `{{引用}}` = the citation blockquote WITHOUT the title line: body split by newlines, each line prefixed `> ` (empty line → `>`), joined by `\n` (same as the Markdown citation body part)
+- `{{日付}}` = `yyyy-MM-dd`
+
+### 3. NoteWriter (struct/enum with static funcs, same file)
+`save(hit:, to folder: URL, template: String) -> Result<URL, Error>` (or return String path on success):
+- File name: sanitized `normalizedHeading(hit.heading)` + ".md": replace any of `/ \ : * ? " < > |`
+  and newlines with `_`, collapse whitespace to `_`, trim to 80 chars. Empty → "無題".
+- If the file does NOT exist: write the template with placeholders expanded.
+- If it EXISTS: keep the existing text, and add/replace a section for this dictionary:
+  - look for a line exactly `## <dictTitle>` (trimmed match). If found: replace everything from that
+    line up to (not including) the next line starting with `## ` (or EOF) with:
+    `## <dictTitle>\n\n<{{引用}} block>\n`
+  - if not found: append `\n\n## <dictTitle>\n\n<{{引用}} block>\n` at the end (ensure a blank line before).
+  - never mangle other dictionaries' sections or the frontmatter.
+- Return the written URL.
+
+### 4. Action row + shortcut
+- Add a `PillButton(title: "ノート", primary: false, palette: p)` after the favorite toggle pill.
+- Click handler `saveNote(for hit)`:
+  - if `notesFolder` is empty → show NSOpenPanel (same options) to pick a folder; if cancelled → return.
+    (Persist the chosen path in UserDefaults key "notesFolder".)
+  - call NoteWriter.save with the template (use `noteTemplate` if non-empty else default) and the
+    expanded placeholders; on success toast `ノートに保存しました: <ファイル名>`; on failure toast
+    `保存できません: <short error>`.
+  - Do the file IO off the main thread (Task.detached) and show the toast back on MainActor.
+- Keyboard: `⌘⇧N` triggers `saveNote` for the shown hit (reuse the old ⌘⇧N branch which is now unused).
+
+## Constraints
+- macOS 13 APIs only, single file, no new files/deps. Use existing DS/palette values.
+- Don't break favorites/history tabs, candidate list, keyboard, citation, settings.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build     # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: note button — one note per word with template and folder picker"`.
+Report: diff stat, build tail, commit hash, deviations.
