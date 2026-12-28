@@ -3,12 +3,21 @@ import AppKit
 import Foundation
 import UniformTypeIdentifiers
 
-private func renderedText(_ segments: [Segment]) -> Text {
+private func renderedText(
+    _ segments: [Segment],
+    query: String = "",
+    highlight: Color? = nil,
+    base: Color = .primary
+) -> Text {
     var t = Text("")
     for s in segments {
         switch s {
         case .text(let str), .ref(let str):
-            t = t + Text(str)
+            if !query.isEmpty, let highlight {
+                t = t + Text(highlighted(str, query: query, base: base, highlight: highlight))
+            } else {
+                t = t + Text(str)
+            }
         case .image(let data):
             if let img = NSImage(data: data) {
                 img.size = NSSize(width: 14, height: 14)
@@ -880,7 +889,12 @@ struct ContentView: View {
                     .tracking(-DS.large * 0.015)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, DS.sp8)
-                renderedText(hit.segments)
+                renderedText(
+                    hit.segments,
+                    query: model.query.trimmingCharacters(in: .whitespacesAndNewlines),
+                    highlight: p.accent,
+                    base: p.text
+                )
                     .font(.system(size: readingMode ? max(fontSize, 15) : fontSize))
                     .foregroundStyle(p.text)
                     .lineSpacing(fontSize * ((readingMode ? lineHeight + 0.2 : lineHeight) - 1.0))
