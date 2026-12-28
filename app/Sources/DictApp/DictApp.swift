@@ -641,6 +641,27 @@ final class DictModel: ObservableObject {
 
     /// Strip [[G:<wide>:<code>]] gaiji markers and [[R:...]] wrappers from body text.
     nonisolated static func stripGaijiMarkers(_ text: String) -> String {
+        plainFromMarkers(text)
+    }
+
+    /// Index of the `]]` that closes a marker opened just before `from`, honoring nested `[[...]]`.
+    nonisolated static func markerClose(_ s: Substring, from: Substring.Index) -> Substring.Index? {
+        var idx = from
+        var depth = 1
+        while idx < s.endIndex {
+            if s[idx...].hasPrefix("[[") { depth += 1; idx = s.index(idx, offsetBy: 2); continue }
+            if s[idx...].hasPrefix("]]") {
+                depth -= 1
+                if depth == 0 { return idx }
+                idx = s.index(idx, offsetBy: 2); continue
+            }
+            idx = s.index(after: idx)
+        }
+        return nil
+    }
+
+    /// Drop `[[G:...]]` markers and unwrap `[[R:...]]` (recursively), keeping only text.
+    nonisolated static func plainFromMarkers(_ text: String) -> String {
         var out = ""
         var rest = text[...]
         while true {
@@ -654,15 +675,15 @@ final class DictModel: ObservableObject {
             case (nil, nil): next = nil
             }
             guard let (start, isGaiji) = next,
-                  let end = rest[start.upperBound...].range(of: "]]") else {
+                  let closeStart = markerClose(rest, from: start.upperBound) else {
                 out += rest
                 break
             }
             out += rest[rest.startIndex..<start.lowerBound]
             if !isGaiji {
-                out += rest[start.upperBound..<end.lowerBound]
+                out += plainFromMarkers(String(rest[start.upperBound..<closeStart]))
             }
-            rest = rest[end.upperBound...]
+            rest = rest[rest.index(closeStart, offsetBy: 2)...]
         }
         return out
     }
@@ -806,7 +827,7 @@ final class DictModel: ObservableObject {
             case (nil, nil): next = nil
             }
             guard let (start, isGaiji) = next,
-                  let end = rest[start.upperBound...].range(of: "]]") else {
+                  let endStart = markerClose(rest, from: start.upperBound) else {
                 if rest.startIndex < rest.endIndex {
                     out.append(.text(String(rest)))
                 }
@@ -815,7 +836,7 @@ final class DictModel: ObservableObject {
             if start.lowerBound > rest.startIndex {
                 out.append(.text(String(rest[rest.startIndex..<start.lowerBound])))
             }
-            let payload = rest[start.upperBound..<end.lowerBound]
+            let payload = rest[start.upperBound..<endStart]
             if isGaiji {
                 let parts = payload.split(separator: ":")
                 if parts.count == 2, let wide = Int32(parts[0]), let code = Int32(parts[1]) {
@@ -828,9 +849,9 @@ final class DictModel: ObservableObject {
                     }
                 }
             } else {
-                out.append(.ref(String(payload)))
+                out.append(.ref(plainFromMarkers(String(payload))))
             }
-            rest = rest[end.upperBound...]
+            rest = rest[rest.index(endStart, offsetBy: 2)...]
         }
         return out
     }

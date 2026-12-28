@@ -1,0 +1,53 @@
+# Task: cross-reference markers + clickable reference chips
+
+Repo (worktree root = cwd): dictapp. Edit ONLY: `core/csrc/shim.c`, `app/Sources/DictApp/DictApp.swift`.
+Do NOT touch Cargo.toml, Package.swift, cebp.h, scripts/, README.
+
+## Context
+- `core/csrc/shim.c` hooks: `hook_gaiji` writes `[[G:<wide>:<code>]]` ASCII markers via `eb_write_text_string`,
+  registered in `gaiji_hooks[]` with `{EB_HOOK_NARROW_FONT, hook_gaiji}`, `{EB_HOOK_WIDE_FONT, hook_gaiji}`, `{EB_HOOK_NULL, NULL}`.
+  libeb reference hooks: `EB_HOOK_BEGIN_REFERENCE`, `EB_HOOK_END_REFERENCE` (see eblook.c: end hook has argv[1],argv[2]
+  = target page/offset — we do NOT need the target for now).
+- Swift `Segment = .text(String) | .image(Data)`; `DictModel.segments(from:book:)` parses `[[G:...]]`;
+  `DictModel.stripGaijiMarkers(_:)` strips them for plain text; `NoteWriter.plainBody` uses it.
+- Reader (`readerContent(candidate, hit, palette:)`): dictTabs → kicker → heading → renderedText(hit.segments) → actionRow.
+- `model.setQueryAndSearch(_:)` sets the query and searches immediately.
+- Build: `cd core && cargo build --release` (the app links `core/target/release/libdictcore.a` by absolute path)
+  and `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`.
+
+## Requirements
+
+### 1. core/csrc/shim.c — reference hooks
+- Add `static EB_Error_Code hook_ref(...)` that:
+  - `EB_HOOK_BEGIN_REFERENCE` → `eb_write_text_string(book, "[[R:")`
+  - `EB_HOOK_END_REFERENCE` → `eb_write_text_string(book, "]]")`
+  - returns EB_SUCCESS (never abort reading)
+- Append `{EB_HOOK_BEGIN_REFERENCE, hook_ref}` and `{EB_HOOK_END_REFERENCE, hook_ref}` to `gaiji_hooks[]`
+  (keep the NULL terminator last). Verify the resulting text keeps gaiji markers working and that
+  reading a Kojien entry with `core/target/release/probe "$HOME/Dictionaries/epwing/1.Kokugo/Kojien" 民主主義`
+  now shows `[[R:` … `]]` around the cross-reference (`みん‐しゅ【民主】`).
+
+### 2. Swift — Segment + parsing + stripping
+- Add `case ref(String)` to `Segment` (Sendable).
+- `segments(from:book:)`: parse both `[[G:w:code]]` and `[[R:...]]` in one pass (whichever opener comes
+  first); the text inside `[[R:` `]]` becomes `.ref(String)`.
+- `stripGaijiMarkers(_:)`: also drop `[[R:` … `]]` markers (i.e. remove the wrapper, keep the inner text).
+
+### 3. Swift — reference chips in the reader
+- In `readerContent`, below the body (before `actionRow`), if the hit has any `.ref` segments:
+  - Collect the inner texts; split each on `／`, `/`, `・`, `,` ; for each piece extract the headword:
+    if it contains `【…】` take the inside, else use the piece trimmed; drop empties; dedupe preserving order.
+  - Render a row: caption `参照:` (11pt, p.text3) followed by small clickable chips (height 22, radius 999,
+    caption 11pt, p.accent text, accent-soft fill, hairline border; hover feedback optional).
+  - Click on a chip → `model.setQueryAndSearch(term)`.
+  - Use an `HStack` with horizontal scroll if needed; keep it wrapping-free (single line, ScrollView horizontal).
+- The inline body text for refs stays as it is (rendered inside `renderedText` — treat `.ref` like `.text`).
+
+## Verify
+```
+cd core && cargo build --release
+./core/target/release/probe "$HOME/Dictionaries/epwing/1.Kokugo/Kojien" 民主主義 | grep -o '\[\[R:[^]]*\]\]' | head -3
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build     # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "core+app: reference hooks and clickable reference chips"`.
+Report: diff stat, probe output snippet, build tail, commit hash, deviations.
