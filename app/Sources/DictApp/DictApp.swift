@@ -823,10 +823,6 @@ struct DictApp: App {
         MenuBarExtra("DictApp", systemImage: "character.book.closed") {
             Button("検索パレットを開く　⌃⌥K") {
                 PaletteController.shared.show()
-                if let q = ProcessInfo.processInfo.environment["DICTAPP_SELFTEST_PALETTE_QUERY"] {
-                    PaletteModel.shared.query = q
-                    FileHandle.standardError.write(Data("palette query set: \(PaletteModel.shared.query)\n".utf8))
-                }
             }
             Button("DictApp を開く") {
                 NSApp.activate(ignoringOtherApps: true)
