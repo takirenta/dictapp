@@ -37,11 +37,18 @@ enum FullTextBuildResult: Sendable {
     case failure(String)
 }
 
+struct HistoryItem: Codable, Identifiable, Equatable {
+    var id: String { query }
+    let query: String
+    var date: Date?
+    var count: Int?
+}
+
 @MainActor
 final class SearchHistoryStore: ObservableObject {
     static let shared = SearchHistoryStore()
 
-    @Published private(set) var queries: [String] = []
+    @Published private(set) var items: [HistoryItem] = []
 
     private let storageKey = "searchHistory"
     private let maxCount = 50
@@ -53,33 +60,121 @@ final class SearchHistoryStore: ObservableObject {
     func record(_ raw: String) {
         let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
-        guard queries.first != q else { return }
-        queries.removeAll { $0 == q }
-        queries.insert(q, at: 0)
-        if queries.count > maxCount {
-            queries.removeLast(queries.count - maxCount)
+        if items.first?.query == q { return }
+        items.removeAll { $0.query == q }
+        items.insert(HistoryItem(query: q, date: Date(), count: nil), at: 0)
+        if items.count > maxCount {
+            items.removeLast(items.count - maxCount)
         }
         save()
     }
 
+    func setCount(_ n: Int, for query: String) {
+        guard let index = items.firstIndex(where: { $0.query == query }) else { return }
+        guard items[index].count != n else { return }
+        items[index].count = n
+        save()
+    }
+
+    func remove(_ query: String) {
+        guard items.contains(where: { $0.query == query }) else { return }
+        items.removeAll { $0.query == query }
+        save()
+    }
+
     func clear() {
-        guard !queries.isEmpty else { return }
-        queries = []
+        guard !items.isEmpty else { return }
+        items = []
+        save()
+    }
+
+    private func load() {
+        guard let json = UserDefaults.standard.string(forKey: storageKey),
+              let data = json.data(using: .utf8) else {
+            items = []
+            return
+        }
+        if let decoded = try? JSONDecoder().decode([HistoryItem].self, from: data) {
+            items = Array(decoded.filter { !$0.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.prefix(maxCount))
+            return
+        }
+        if let legacy = try? JSONDecoder().decode([String].self, from: data) {
+            let converted = legacy
+                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .prefix(maxCount)
+                .map { HistoryItem(query: $0, date: nil, count: nil) }
+            items = Array(converted)
+            save()
+        } else {
+            items = []
+        }
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(items),
+           let json = String(data: data, encoding: .utf8) {
+            UserDefaults.standard.set(json, forKey: storageKey)
+        }
+    }
+}
+
+struct Favorite: Codable, Identifiable, Equatable {
+    var id: String { dict + "|" + heading }
+    let heading: String
+    let dict: String
+    let body: String
+    let added: Date
+}
+
+@MainActor
+final class FavoritesStore: ObservableObject {
+    static let shared = FavoritesStore()
+
+    @Published private(set) var items: [Favorite] = []
+
+    private let storageKey = "favorites"
+
+    init() {
+        load()
+    }
+
+    func contains(dict: String, heading: String) -> Bool {
+        items.contains { $0.dict == dict && $0.heading == heading }
+    }
+
+    func toggle(_ fav: Favorite) {
+        if items.contains(where: { $0.id == fav.id }) {
+            items.removeAll { $0.id == fav.id }
+        } else {
+            items.insert(fav, at: 0)
+        }
+        save()
+    }
+
+    func remove(id: String) {
+        guard items.contains(where: { $0.id == id }) else { return }
+        items.removeAll { $0.id == id }
+        save()
+    }
+
+    func clear() {
+        guard !items.isEmpty else { return }
+        items = []
         save()
     }
 
     private func load() {
         guard let json = UserDefaults.standard.string(forKey: storageKey),
               let data = json.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([String].self, from: data) else {
-            queries = []
+              let decoded = try? JSONDecoder().decode([Favorite].self, from: data) else {
+            items = []
             return
         }
-        queries = Array(decoded.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.prefix(maxCount))
+        items = decoded
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(queries),
+        if let data = try? JSONEncoder().encode(items),
            let json = String(data: data, encoding: .utf8) {
             UserDefaults.standard.set(json, forKey: storageKey)
         }
@@ -183,12 +278,13 @@ final class DictModel: ObservableObject {
         SearchHistoryStore.shared.record(q)
         let t0 = Date()
         if fullText {
-            guard let path = selected else { hits = []; status = ""; return }
+            guard let path = selected else { hits = []; status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
             let title = dicts.first(where: { $0.path == path })?.title ?? ""
             let dbURL = Self.fullTextIndexURL(for: path)
             if !FileManager.default.fileExists(atPath: dbURL.path) {
                 hits = []
                 status = "全文索引は未作成（ツールバーから作成）"
+                SearchHistoryStore.shared.setCount(0, for: q)
                 return
             }
             let dbPath = dbURL.path
@@ -199,13 +295,14 @@ final class DictModel: ObservableObject {
                 let result = await work.value
                 guard let self, self.searchGeneration == gen else { return }
                 self.hits = result
+                SearchHistoryStore.shared.setCount(result.count, for: q)
                 self.status = "\(result.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)（全文）"
             }
             return
         }
         if searchAll {
             let list = dicts
-            guard !list.isEmpty else { hits = []; status = ""; return }
+            guard !list.isEmpty else { hits = []; status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
             let meth = Int32(method)
             let work = Task.detached(priority: .userInitiated) {
                 Self.searchAllBooks(dicts: list, query: q, method: meth)
@@ -214,17 +311,18 @@ final class DictModel: ObservableObject {
                 let result = await work.value
                 guard let self, self.searchGeneration == gen else { return }
                 self.hits = result.hits
+                SearchHistoryStore.shared.setCount(result.hits.count, for: q)
                 self.status = "\(result.hits.count) 件 / \(result.booksWithHits) 冊 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒"
             }
             return
         }
-        guard let path = selected else { hits = []; status = ""; return }
+        guard let path = selected else { hits = []; status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
         let title = dicts.first(where: { $0.path == path })?.title ?? ""
         Self.ebLock.lock()
         defer { Self.ebLock.unlock() }
-        guard let h = book_open(path) else { hits = []; status = "開けません: \(path)"; return }
+        guard let h = book_open(path) else { hits = []; status = "開けません: \(path)"; SearchHistoryStore.shared.setCount(0, for: q); return }
         defer { book_close(h) }
-        guard book_select(h, 0) == 0 else { hits = []; return }
+        guard book_select(h, 0) == 0 else { hits = []; SearchHistoryStore.shared.setCount(0, for: q); return }
         let n = book_search(h, Int32(method), q, 30)
         var out: [Hit] = []
         if n > 0 {
@@ -245,6 +343,7 @@ final class DictModel: ObservableObject {
             }
         }
         hits = out
+        SearchHistoryStore.shared.setCount(out.count, for: q)
         status = "\(out.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)"
     }
 
@@ -555,14 +654,14 @@ struct SettingsView: View {
                 }
             }
             Section("検索履歴") {
-                if history.queries.isEmpty {
+                if history.items.isEmpty {
                     Text("履歴はありません")
                         .foregroundStyle(.secondary)
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 4) {
-                            ForEach(history.queries, id: \.self) { q in
-                                Text(q)
+                            ForEach(history.items) { item in
+                                Text(item.query)
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
@@ -573,7 +672,7 @@ struct SettingsView: View {
                 Button("消去") {
                     history.clear()
                 }
-                .disabled(history.queries.isEmpty)
+                .disabled(history.items.isEmpty)
             }
         }
         .formStyle(.grouped)
@@ -820,6 +919,113 @@ private struct CandidateRowView: View {
     }
 }
 
+private enum RowDateFormat {
+    static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "MM/dd"
+        return f
+    }()
+
+    static let dayTime: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "MM/dd HH:mm"
+        return f
+    }()
+}
+
+private struct FavoriteRowView: View {
+    let favorite: Favorite
+    let palette: DSPalette
+    let action: () -> Void
+    let onDelete: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: DS.sp8) {
+                Text("★")
+                    .font(.system(size: DS.body))
+                    .foregroundStyle(Color(hex: 0xFFB800))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(favorite.heading)
+                        .font(.system(size: DS.body, weight: .semibold))
+                        .foregroundStyle(palette.text)
+                        .lineLimit(1)
+                    Text("\(favorite.dict) ・ \(RowDateFormat.day.string(from: favorite.added))")
+                        .font(.system(size: DS.caption))
+                        .foregroundStyle(palette.text2)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, DS.sp12)
+            .padding(.horizontal, DS.sp16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(hovering ? palette.rowHover : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("削除", action: onDelete)
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(palette.hairline).frame(height: 1)
+        }
+    }
+}
+
+private struct HistoryRowView: View {
+    let item: HistoryItem
+    let palette: DSPalette
+    let action: () -> Void
+    let onDelete: () -> Void
+    @State private var hovering = false
+
+    private var subline: String? {
+        var parts: [String] = []
+        if let count = item.count {
+            parts.append("\(count)件")
+        }
+        if let date = item.date {
+            parts.append(RowDateFormat.dayTime.string(from: date))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ・ ")
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.query)
+                    .font(.system(size: DS.body))
+                    .foregroundStyle(palette.text)
+                    .lineLimit(1)
+                if let subline {
+                    Text(subline)
+                        .font(.system(size: DS.caption))
+                        .foregroundStyle(palette.text2)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.vertical, DS.sp12)
+            .padding(.horizontal, DS.sp16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(hovering ? palette.rowHover : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("削除", action: onDelete)
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(palette.hairline).frame(height: 1)
+        }
+    }
+}
+
 private struct DictChipView: View {
     let title: String
     let selected: Bool
@@ -1025,16 +1231,25 @@ private final class KeyMonitorNSView: NSView {
     }
 }
 
+enum LeftTab {
+    case candidates
+    case favorites
+    case history
+}
+
 struct ContentView: View {
     @StateObject private var model = DictModel()
     @StateObject private var history = SearchHistoryStore.shared
+    @StateObject private var favorites = FavoritesStore.shared
+    @State private var leftTab: LeftTab = .candidates
+    @State private var favoriteFilter = ""
+    @State private var hoveredTab: LeftTab?
     @State private var filter = ""
     @State private var selectedHeading: String?
     @State private var selectedDict: String?
     @State private var suggestions: [String] = []
     @State private var showDictPicker = false
     @FocusState private var queryFocused: Bool
-    @State private var historyHovering = false
     @State private var dictHovering = false
     @State private var toastMessage: String?
     @State private var showCitationMenu = false
@@ -1196,17 +1411,17 @@ struct ContentView: View {
                 copyCitation(hit)
                 return true
             }
-            if chars == "n" {
-                guard let hit = currentHit else { return false }
-                addNoteAction(hit)
-                return true
-            }
         }
 
         if flags == [.command] {
             if chars == "c" {
                 guard !editingText, let hit = currentHit else { return false }
                 copyCitation(hit)
+                return true
+            }
+            if chars == "d" {
+                guard let hit = currentHit else { return false }
+                toggleFavorite(hit)
                 return true
             }
             if chars.count == 1, let digit = Int(chars), digit >= 1, digit <= 9 {
@@ -1248,44 +1463,20 @@ struct ContentView: View {
         pb.setString(text, forType: .string)
     }
 
-    private struct NoteEntry: Codable {
-        let dict: String
-        let heading: String
-        let body: String
-        let added: String
+    private func isFavorite(_ hit: Hit) -> Bool {
+        favorites.contains(dict: hit.dictTitle, heading: normalizedHeading(hit.heading))
     }
 
-    private func appendNote(for hit: Hit) {
-        let fm = FileManager.default
-        let base: URL
-        if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            base = appSupport
-        } else {
-            base = URL(fileURLWithPath: NSHomeDirectory())
-                .appendingPathComponent("Library/Application Support", isDirectory: true)
-        }
-        let dir = base.appendingPathComponent("DictApp", isDirectory: true)
-        let file = dir.appendingPathComponent("notes.jsonl")
-        let entry = NoteEntry(
+    private func toggleFavorite(_ hit: Hit) {
+        let wasFavorite = isFavorite(hit)
+        let fav = Favorite(
+            heading: normalizedHeading(hit.heading),
             dict: hit.dictTitle,
-            heading: hit.heading,
             body: plainBody(for: hit),
-            added: ISO8601DateFormatter().string(from: Date())
+            added: Date()
         )
-        guard var data = try? JSONEncoder().encode(entry) else { return }
-        data.append(0x0A)
-        do {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            if !fm.fileExists(atPath: file.path) {
-                fm.createFile(atPath: file.path, contents: nil)
-            }
-            let handle = try FileHandle(forWritingTo: file)
-            _ = try handle.seekToEnd()
-            try handle.write(contentsOf: data)
-            try handle.close()
-        } catch {
-            // Keep the UI responsive even if the note cannot be persisted.
-        }
+        favorites.toggle(fav)
+        showToast(wasFavorite ? "お気に入りから削除しました" : "お気に入りに追加しました")
     }
 
     private func showToast(_ message: String) {
@@ -1314,11 +1505,6 @@ struct ContentView: View {
     private func copyBody(_ hit: Hit) {
         copyToPasteboard(plainBody(for: hit))
         showToast("コピーしました")
-    }
-
-    private func addNoteAction(_ hit: Hit) {
-        appendNote(for: hit)
-        showToast("単語ノートに追加しました")
     }
 
     private func chipToggle(_ title: String, isOn: Binding<Bool>, disabled: Bool = false, palette p: DSPalette) -> some View {
@@ -1378,41 +1564,6 @@ struct ContentView: View {
                 .opacity(queryFocused ? 1 : 0)
         )
         .contentShape(Capsule())
-    }
-
-    private func historyMenu(_ p: DSPalette) -> some View {
-        Menu {
-            ForEach(Array(history.queries.prefix(12)), id: \.self) { q in
-                Button(q) {
-                    model.setQueryAndSearch(q)
-                }
-            }
-            Divider()
-            Button("履歴を消去") {
-                history.clear()
-            }
-        } label: {
-            Image(systemName: "clock.arrow.circlepath")
-                .font(.system(size: DS.body, weight: .medium))
-                .foregroundStyle(p.text2)
-                .frame(width: DS.controlH, height: DS.controlH)
-                .background(
-                    RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous)
-                        .fill(historyHovering && !history.queries.isEmpty ? p.rowHover : p.surface)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous)
-                        .stroke(p.hairline, lineWidth: 1)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: DS.rSmall, style: .continuous))
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .onHover { historyHovering = $0 && !history.queries.isEmpty }
-        .opacity(history.queries.isEmpty ? 0.35 : 1)
-        .disabled(history.queries.isEmpty)
-        .help("検索履歴")
     }
 
     private func dictChooserButton(_ p: DSPalette) -> some View {
@@ -1488,7 +1639,6 @@ struct ContentView: View {
                 }
                 .disabled(model.isIndexing)
             }
-            historyMenu(p)
             dictChooserButton(p)
                 .layoutPriority(1)
         }
@@ -1500,7 +1650,53 @@ struct ContentView: View {
         }
     }
 
-    private func resultsPane(_ p: DSPalette) -> some View {
+    private var filteredFavorites: [Favorite] {
+        let q = favoriteFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return favorites.items }
+        return favorites.items.filter {
+            $0.heading.localizedCaseInsensitiveContains(q) || $0.dict.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    private func tabButton(_ tab: LeftTab, label: String, palette p: DSPalette) -> some View {
+        let selected = leftTab == tab
+        return Button {
+            leftTab = tab
+        } label: {
+            Text(label)
+                .font(.system(size: DS.caption, weight: selected ? .bold : .regular))
+                .foregroundStyle(selected ? p.accent : p.text2)
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
+                .background(selected ? p.accentSoft : (hoveredTab == tab ? p.rowHover : Color.clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                hoveredTab = tab
+            } else if hoveredTab == tab {
+                hoveredTab = nil
+            }
+        }
+    }
+
+    private func leftTabs(_ p: DSPalette) -> some View {
+        let favCount = favorites.items.count
+        let favLabel = favCount > 0 ? "★お気に入り \(favCount)" : "お気に入り \(favCount)"
+        return HStack(spacing: 0) {
+            tabButton(.candidates, label: "候補", palette: p)
+            tabButton(.favorites, label: favLabel, palette: p)
+            tabButton(.history, label: "履歴", palette: p)
+        }
+        .frame(height: 28)
+        .background(p.surface2)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(p.hairline).frame(height: 1)
+        }
+    }
+
+    private func candidatesContent(_ p: DSPalette) -> some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.status)
@@ -1508,7 +1704,7 @@ struct ContentView: View {
                     .foregroundStyle(p.text3)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Text("↑↓ 候補 ・ ←→ 辞書 ・ ⌘⇧C 引用")
+                Text("↑↓ 候補 ・ ←→ 辞書 ・ ⌘C 引用 ・ ⌘D お気に入り")
                     .font(.system(size: 10))
                     .foregroundStyle(p.text3.opacity(0.8))
                     .lineLimit(1)
@@ -1542,6 +1738,115 @@ struct ContentView: View {
                         proxy.scrollTo(heading, anchor: .center)
                     }
                 }
+            }
+        }
+    }
+
+    private func favoritesContent(_ p: DSPalette) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: DS.sp8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: DS.caption, weight: .medium))
+                    .foregroundStyle(p.text3)
+                TextField("お気に入りを絞り込み", text: $favoriteFilter)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: DS.body))
+                    .foregroundStyle(p.text)
+            }
+            .padding(.horizontal, DS.sp12)
+            .frame(height: DS.controlH)
+            .background(Capsule().fill(p.bg))
+            .overlay(Capsule().stroke(p.hairline, lineWidth: 1))
+            .padding(.horizontal, DS.sp12)
+            .padding(.top, DS.sp12)
+            .padding(.bottom, DS.sp8)
+
+            Text("お気に入り \(favorites.items.count)語")
+                .font(.system(size: DS.caption))
+                .foregroundStyle(p.text2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, DS.sp16)
+                .padding(.bottom, DS.sp8)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(p.hairline).frame(height: 1)
+                }
+
+            if filteredFavorites.isEmpty {
+                emptyState(favorites.items.isEmpty ? "お気に入りはありません" : "該当するお気に入りはありません", palette: p)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(filteredFavorites) { fav in
+                            FavoriteRowView(
+                                favorite: fav,
+                                palette: p,
+                                action: {
+                                    leftTab = .candidates
+                                    model.setQueryAndSearch(fav.heading)
+                                },
+                                onDelete: { favorites.remove(id: fav.id) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func historyContent(_ p: DSPalette) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("履歴 \(history.items.count)件")
+                    .font(.system(size: DS.caption))
+                    .foregroundStyle(p.text2)
+                Spacer(minLength: DS.sp8)
+                Button("履歴を消去") {
+                    history.clear()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: DS.caption, weight: .medium))
+                .foregroundStyle(p.accent)
+                .disabled(history.items.isEmpty)
+                .opacity(history.items.isEmpty ? 0.4 : 1)
+            }
+            .padding(.horizontal, DS.sp16)
+            .frame(height: 36)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(p.hairline).frame(height: 1)
+            }
+
+            if history.items.isEmpty {
+                emptyState("履歴はありません", palette: p)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(history.items) { item in
+                            HistoryRowView(
+                                item: item,
+                                palette: p,
+                                action: {
+                                    leftTab = .candidates
+                                    model.setQueryAndSearch(item.query)
+                                },
+                                onDelete: { history.remove(item.query) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func resultsPane(_ p: DSPalette) -> some View {
+        VStack(spacing: 0) {
+            leftTabs(p)
+            switch leftTab {
+            case .candidates:
+                candidatesContent(p)
+            case .favorites:
+                favoritesContent(p)
+            case .history:
+                historyContent(p)
             }
         }
         .background(p.surface)
@@ -1645,12 +1950,31 @@ struct ContentView: View {
         }
     }
 
+    private func favoritePill(_ hit: Hit, palette p: DSPalette) -> some View {
+        let favorited = isFavorite(hit)
+        return Button {
+            toggleFavorite(hit)
+        } label: {
+            Text(favorited ? "★ お気に入り済み" : "☆ お気に入り")
+                .font(.system(size: DS.caption, weight: .medium))
+                .foregroundStyle(favorited ? p.accent : p.text)
+                .padding(.horizontal, DS.sp16)
+                .frame(height: DS.controlH)
+                .background(
+                    Capsule().fill(favorited ? p.accentSoft : p.surface)
+                )
+                .overlay(
+                    Capsule().stroke(favorited ? p.accent : p.hairline, lineWidth: 1)
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     private func actionRow(_ hit: Hit, palette p: DSPalette) -> some View {
         HStack(spacing: DS.sp8) {
             citationControls(hit, palette: p)
-            PillButton(title: "単語ノート", primary: false, palette: p) {
-                addNoteAction(hit)
-            }
+            favoritePill(hit, palette: p)
             Spacer(minLength: 0)
         }
         .padding(.top, DS.sp16)
@@ -1808,9 +2132,17 @@ struct ContentView: View {
         )
         .preferredColorScheme(preferredScheme)
         .task {
+            leftTab = .history
             model.scan()
             model.search()
             syncSelection()
+        }
+        .onChange(of: model.query) { newValue in
+            if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                leftTab = .history
+            } else {
+                leftTab = .candidates
+            }
         }
         .onChange(of: model.hits.map(\.id)) { _ in
             syncSelection()
