@@ -413,7 +413,14 @@ final class DictModel: ObservableObject {
         didSet { scheduleSearch() }
     }
     @Published var dicts: [DictInfo] = []
-    @Published var selected: String? = nil
+    @Published var selected: String? = nil {
+        didSet {
+            subbookIndex = 0
+            reloadSubbooks()
+        }
+    }
+    @Published var subbookIndex = 0
+    @Published var subbookTitles: [String] = []
     @Published var hits: [Hit] = []
     @Published var status = ""
     @Published var isIndexing = false
@@ -475,6 +482,34 @@ final class DictModel: ObservableObject {
         }
     }
 
+    func reloadSubbooks() {
+        guard let path = selected else {
+            subbookTitles = []
+            return
+        }
+        Self.ebLock.lock()
+        defer { Self.ebLock.unlock() }
+        guard let h = book_open(path) else {
+            subbookTitles = []
+            return
+        }
+        defer { book_close(h) }
+        let count = Int(book_subbook_count(h))
+        var titles: [String] = []
+        if count > 0 {
+            for i in 0..<count {
+                var buf = [CChar](repeating: 0, count: 512)
+                let rc = buf.withUnsafeMutableBufferPointer { p in
+                    book_subbook_title(h, Int32(i), p.baseAddress, Int32(p.count))
+                }
+                if rc == 0 {
+                    titles.append(String(cString: buf))
+                }
+            }
+        }
+        subbookTitles = titles
+    }
+
     func searchNow() {
         searchTask?.cancel()
         search()
@@ -513,7 +548,8 @@ final class DictModel: ObservableObject {
                 guard let self, self.searchGeneration == gen else { return }
                 self.hits = result
                 SearchHistoryStore.shared.setCount(result.count, for: q)
-                self.status = "\(result.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)（全文）"
+                let suffix = self.subbookIndex != 0 ? "全文・先頭サブブック" : "全文"
+                self.status = "\(result.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)（\(suffix)）"
             }
             return
         }
@@ -539,7 +575,7 @@ final class DictModel: ObservableObject {
         defer { Self.ebLock.unlock() }
         guard let h = book_open(path) else { hits = []; status = "開けません: \(path)"; SearchHistoryStore.shared.setCount(0, for: q); return }
         defer { book_close(h) }
-        guard book_select(h, 0) == 0 else { hits = []; SearchHistoryStore.shared.setCount(0, for: q); return }
+        guard book_select(h, Int32(subbookIndex)) == 0 else { hits = []; SearchHistoryStore.shared.setCount(0, for: q); return }
         let n = book_search(h, Int32(method), q, 30)
         var out: [Hit] = []
         if n > 0 {
@@ -561,7 +597,13 @@ final class DictModel: ObservableObject {
         }
         hits = out
         SearchHistoryStore.shared.setCount(out.count, for: q)
-        status = "\(out.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)"
+        let subbookSuffix: String
+        if subbookIndex != 0, subbookTitles.indices.contains(subbookIndex) {
+            subbookSuffix = "（\(subbookTitles[subbookIndex])）"
+        } else {
+            subbookSuffix = ""
+        }
+        status = "\(out.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)\(subbookSuffix)"
     }
 
     /// Build the selected dictionary's full-text index off the main thread.
@@ -2315,6 +2357,41 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func subbookRow(palette p: DSPalette) -> some View {
+        let idx = model.subbookTitles.indices.contains(model.subbookIndex) ? model.subbookIndex : 0
+        let current = model.subbookTitles[idx]
+        return HStack(spacing: DS.sp8) {
+            Text("サブブック:")
+                .font(.system(size: 11))
+                .foregroundStyle(p.text3)
+            Menu {
+                ForEach(Array(model.subbookTitles.enumerated()), id: \.offset) { i, title in
+                    Button {
+                        model.subbookIndex = i
+                        model.searchNow()
+                    } label: {
+                        Text(title)
+                    }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Text(current)
+                    Image(systemName: "chevron.down")
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(model.subbookIndex != 0 ? p.accent : p.text2)
+                .padding(.horizontal, DS.sp8)
+                .frame(height: 22)
+                .background(Capsule().fill(p.surface))
+                .overlay(Capsule().stroke(p.hairline, lineWidth: 1))
+                .contentShape(Capsule())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        }
+    }
+
     private func dictTabs(_ candidate: Candidate, palette p: DSPalette) -> some View {
         let chips = HStack(spacing: DS.sp8) {
             ForEach(candidate.hits) { hit in
@@ -2383,8 +2460,13 @@ struct ContentView: View {
         let refTerms = referenceTerms(hit)
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                dictTabs(candidate, palette: p)
-                    .padding(.bottom, DS.sp16)
+                VStack(alignment: .leading, spacing: DS.sp8) {
+                    dictTabs(candidate, palette: p)
+                    if model.subbookTitles.count > 1 {
+                        subbookRow(palette: p)
+                    }
+                }
+                .padding(.bottom, DS.sp16)
                 Text(hit.dictTitle.uppercased())
                     .font(.system(size: DS.caption, weight: .semibold))
                     .foregroundStyle(p.accent)
