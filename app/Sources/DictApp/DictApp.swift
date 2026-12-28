@@ -6,6 +6,7 @@ import CEBP
 
 enum Segment: Sendable {
     case text(String)
+    case ref(String)
     case image(Data)
 }
 
@@ -90,8 +91,10 @@ enum NoteWriter {
 
     static func plainBody(for hit: Hit) -> String {
         let joined = hit.segments.compactMap { segment -> String? in
-            if case .text(let value) = segment { return value }
-            return nil
+            switch segment {
+            case .text(let value), .ref(let value): return value
+            case .image: return nil
+            }
         }.joined()
         return DictModel.stripGaijiMarkers(joined)
     }
@@ -636,16 +639,31 @@ final class DictModel: ObservableObject {
         return .success(Int(n))
     }
 
-    /// Strip [[G:<wide>:<code>]] gaiji markers from full-text body text.
+    /// Strip [[G:<wide>:<code>]] gaiji markers and [[R:...]] wrappers from body text.
     nonisolated static func stripGaijiMarkers(_ text: String) -> String {
         var out = ""
         var rest = text[...]
-        while let start = rest.range(of: "[[G:"),
-              let end = rest[start.upperBound...].range(of: "]]") {
+        while true {
+            let g = rest.range(of: "[[G:")
+            let r = rest.range(of: "[[R:")
+            let next: (Range<String.Index>, Bool)?
+            switch (g, r) {
+            case (let g?, let r?): next = g.lowerBound <= r.lowerBound ? (g, true) : (r, false)
+            case (let g?, nil): next = (g, true)
+            case (nil, let r?): next = (r, false)
+            case (nil, nil): next = nil
+            }
+            guard let (start, isGaiji) = next,
+                  let end = rest[start.upperBound...].range(of: "]]") else {
+                out += rest
+                break
+            }
             out += rest[rest.startIndex..<start.lowerBound]
+            if !isGaiji {
+                out += rest[start.upperBound..<end.lowerBound]
+            }
             rest = rest[end.upperBound...]
         }
-        out += rest
         return out
     }
 
@@ -772,30 +790,47 @@ final class DictModel: ObservableObject {
         return s
     }
 
-    /// Split libeb text into plain text and gaiji images (markers: [[G:<wide>:<code>]]).
+    /// Split libeb text into plain text, references, and gaiji images.
+    /// Markers: [[G:<wide>:<code>]] and [[R:...]].
     nonisolated static func segments(from text: String, book: UnsafeMutableRawPointer) -> [Segment] {
         var out: [Segment] = []
         var rest = text[...]
-        while let start = rest.range(of: "[[G:"),
-              let end = rest[start.upperBound...].range(of: "]]") {
+        while true {
+            let g = rest.range(of: "[[G:")
+            let r = rest.range(of: "[[R:")
+            let next: (Range<String.Index>, Bool)?
+            switch (g, r) {
+            case (let g?, let r?): next = g.lowerBound <= r.lowerBound ? (g, true) : (r, false)
+            case (let g?, nil): next = (g, true)
+            case (nil, let r?): next = (r, false)
+            case (nil, nil): next = nil
+            }
+            guard let (start, isGaiji) = next,
+                  let end = rest[start.upperBound...].range(of: "]]") else {
+                if rest.startIndex < rest.endIndex {
+                    out.append(.text(String(rest)))
+                }
+                break
+            }
             if start.lowerBound > rest.startIndex {
                 out.append(.text(String(rest[rest.startIndex..<start.lowerBound])))
             }
             let payload = rest[start.upperBound..<end.lowerBound]
-            let parts = payload.split(separator: ":")
-            if parts.count == 2, let wide = Int32(parts[0]), let code = Int32(parts[1]) {
-                var buf = [CChar](repeating: 0, count: 32768)
-                let n = buf.withUnsafeMutableBufferPointer { p in
-                    gaiji_png(book, wide, code, p.baseAddress, Int32(p.count))
+            if isGaiji {
+                let parts = payload.split(separator: ":")
+                if parts.count == 2, let wide = Int32(parts[0]), let code = Int32(parts[1]) {
+                    var buf = [CChar](repeating: 0, count: 32768)
+                    let n = buf.withUnsafeMutableBufferPointer { p in
+                        gaiji_png(book, wide, code, p.baseAddress, Int32(p.count))
+                    }
+                    if n > 0 {
+                        out.append(.image(Data(bytes: buf, count: Int(n))))
+                    }
                 }
-                if n > 0 {
-                    out.append(.image(Data(bytes: buf, count: Int(n))))
-                }
+            } else {
+                out.append(.ref(String(payload)))
             }
             rest = rest[end.upperBound...]
-        }
-        if rest.startIndex < rest.endIndex {
-            out.append(.text(String(rest)))
         }
         return out
     }
@@ -965,7 +1000,7 @@ private func renderedText(_ segments: [Segment]) -> Text {
     var t = Text("")
     for s in segments {
         switch s {
-        case .text(let str):
+        case .text(let str), .ref(let str):
             t = t + Text(str)
         case .image(let data):
             if let img = NSImage(data: data) {
@@ -1149,8 +1184,10 @@ private struct CandidateRowView: View {
     private var snippet: String {
         guard let hit = candidate.hits.first else { return "" }
         var raw = hit.segments.compactMap { segment -> String? in
-            if case .text(let value) = segment { return value }
-            return nil
+            switch segment {
+            case .text(let value), .ref(let value): return value
+            case .image: return nil
+            }
         }.joined()
         raw = DictModel.stripGaijiMarkers(raw)
         raw = raw.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
@@ -1329,6 +1366,35 @@ private struct DictChipView: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 999, style: .continuous)
                         .stroke(selected ? palette.accent.opacity(0.6) : palette.hairline, lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 999, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+private struct RefChipView: View {
+    let title: String
+    let palette: DSPalette
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: DS.caption, weight: .medium))
+                .foregroundStyle(palette.accent)
+                .lineLimit(1)
+                .padding(.horizontal, DS.sp8)
+                .frame(height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 999, style: .continuous)
+                        .fill(palette.accentSoft)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 999, style: .continuous)
+                        .stroke(palette.hairline, lineWidth: 1)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 999, style: .continuous))
         }
@@ -2251,8 +2317,50 @@ struct ContentView: View {
         }
     }
 
+    private func referenceTerms(_ hit: Hit) -> [String] {
+        var seen = Set<String>()
+        var terms: [String] = []
+        for segment in hit.segments {
+            guard case .ref(let raw) = segment else { continue }
+            let pieces = raw.components(separatedBy: CharacterSet(charactersIn: "／/・,"))
+            for piece in pieces {
+                let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+                var term = trimmed
+                if let a = trimmed.range(of: "【"),
+                   let b = trimmed.range(of: "】", range: a.upperBound..<trimmed.endIndex) {
+                    term = String(trimmed[a.upperBound..<b.lowerBound])
+                }
+                term = term.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !term.isEmpty && seen.insert(term).inserted {
+                    terms.append(term)
+                }
+            }
+        }
+        return terms
+    }
+
+    private func referenceRow(_ terms: [String], palette p: DSPalette) -> some View {
+        HStack(spacing: DS.sp8) {
+            Text("参照:")
+                .font(.system(size: DS.caption))
+                .foregroundStyle(p.text3)
+                .lineLimit(1)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: DS.sp8) {
+                    ForEach(terms, id: \.self) { term in
+                        RefChipView(title: term, palette: p) {
+                            model.setQueryAndSearch(term)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func readerContent(_ candidate: Candidate, _ hit: Hit, palette p: DSPalette) -> some View {
-        ScrollView {
+        let refTerms = referenceTerms(hit)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 dictTabs(candidate, palette: p)
                     .padding(.bottom, DS.sp16)
@@ -2274,6 +2382,10 @@ struct ContentView: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, DS.sp24)
+                if !refTerms.isEmpty {
+                    referenceRow(refTerms, palette: p)
+                        .padding(.top, DS.sp16)
+                }
                 actionRow(hit, palette: p)
             }
             .frame(maxWidth: 660, alignment: .leading)

@@ -32,9 +32,23 @@ static EB_Error_Code hook_gaiji(EB_Book *book, EB_Appendix *appendix,
     return EB_SUCCESS;
 }
 
+static EB_Error_Code hook_ref(EB_Book *book, EB_Appendix *appendix,
+                              void *container, EB_Hook_Code code,
+                              int argc, const unsigned int *argv) {
+    (void)appendix; (void)container; (void)argc; (void)argv;
+    if (code == EB_HOOK_BEGIN_REFERENCE)
+        eb_write_text_string(book, "[[R:");
+    else if (code == EB_HOOK_END_REFERENCE)
+        eb_write_text_string(book, "]]");
+    /* Never abort text reading because of a reference hook. */
+    return EB_SUCCESS;
+}
+
 static const EB_Hook gaiji_hooks[] = {
     {EB_HOOK_NARROW_FONT, hook_gaiji},
     {EB_HOOK_WIDE_FONT, hook_gaiji},
+    {EB_HOOK_BEGIN_REFERENCE, hook_ref},
+    {EB_HOOK_END_REFERENCE, hook_ref},
     {EB_HOOK_NULL, NULL}
 };
 
