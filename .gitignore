@@ -3,3 +3,4 @@ core/target/
 build/
 .DS_Store
 *.dmg
+.dsh-wt/
