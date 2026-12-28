@@ -1,0 +1,61 @@
+# DictApp
+
+EPWING 辞書ビューアの新しい macOS アプリです。UI は SwiftUI、EPWING 処理のコアは Rust、辞書の読み込みには libeb を使用しています。macOS 13 以降（arm64）を対象としています。
+
+## 現状の機能
+
+- 辞書フォルダの走査: 起動時に既定の `~/Dictionaries/epwing` 配下を走査し、EPWING 辞書を一覧表示します。手元の環境では 154 冊を読み込めました。ツールバーの「フォルダを追加」から別のフォルダも選択できます。
+- 検索: 前方/後方/完全検索を Rust コアで実装しています（`eb_search_word` / `eb_search_endword` / `eb_search_exactword`）。現在の UI からは前方検索を実行します。
+- 検索結果表示: 見出しと本文を表示し、本文はテキスト選択可能です。
+- ダークモード: macOS の外観設定に追従します。
+
+## 既知の制限
+
+- 外字（Gaiji）は `*` に置き換えて表示します。
+- 検索対象は 1 辞書ずつです（複数辞書の横断検索はできません）。また各書籍の先頭サブブックのみを対象にします。
+- 全文検索はありません（見出し・キーワード検索のみ）。
+- 署名は ad-hoc 署名のみで、Apple Developer ID 署名や公証は行われていません。
+- App Store での配信はありません。
+
+## ビルド・実行手順
+
+Xcode が必要です（`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` を使用します）。
+
+`app/Package.swift` は事前にビルドされた Rust コアの静的ライブラリ（`core/target/release/libdictcore.a`）と libeb の静的ライブラリ（`~/.local/lib`）を絶対パスで参照しているため、これらが用意されている必要があります。
+
+アプリバンドルをビルドするには次を実行します。スクリプト内で `DEVELOPER_DIR` を設定し、`app/` で `swift build -c release` を実行した後、`build/DictApp.app` を組み立てて ad-hoc 署名します。
+
+```sh
+bash scripts/build_app.sh
+```
+
+出力されるバンドルのパスは `build/DictApp.app` です。実行するには次のようにします。
+
+```sh
+open build/DictApp.app
+```
+
+直接ビルドコマンドを実行する場合は次のとおりです。
+
+```sh
+cd app
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release
+```
+
+このコマンドはバンドル化されていない実行ファイル `app/.build/release/DictApp` を生成します。
+
+DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-0.1.0-alpha.dmg` を生成します。
+
+```sh
+bash scripts/make_dmg.sh
+```
+
+## 辞書の置き場所
+
+辞書は既定で `~/Dictionaries/epwing` に置きます。EPWING 形式の辞書フォルダ（`CATALOGS` または `catalog` を含むフォルダ）を配置してください。
+
+辞書データはリポジトリにもアプリバンドルにも同梱していません。
+
+## ライセンス
+
+本アプリの独自コード（SwiftUI アプリおよび Rust コア）に加え、EPWING 処理に libeb（BSD-3-Clause ライセンス）を静的リンクしています。各ライブラリのライセンス条件に従ってください。
