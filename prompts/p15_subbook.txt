@@ -1,0 +1,48 @@
+# Task: subbook switching (付属資料・別表も引ける)
+
+Repo (worktree root = cwd): dictapp. ONLY edit `app/Sources/DictApp/DictApp.swift`.
+Do NOT touch core/, Package.swift, cebp.h, scripts/, README.
+
+## Context
+- macOS 13+ SwiftUI single-file app. Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- C API (CEBP): `book_open(path)`, `book_subbook_count(h)`, `book_subbook_title(h, idx, out, outsz)`,
+  `book_select(h, idx)`, `book_search(h, method, word, max)`, `book_close(h)`.
+- `DictModel`: `@Published var selected: String?` (book path); single-dict `search()` does
+  `book_open(path)` → `book_select(h, 0)` → `book_search` → hits; all-dict path uses
+  `searchAllBooks(...)` (always subbook 0); full-text path uses a per-book FTS index (subbook 0).
+- Reader: `readerContent(candidate, hit, palette:)` = dictTabs (chips) → kicker → heading → body → refs → actionRow.
+- 広辞苑 has 2 subbooks ("広辞苑第六版", "付属資料") — currently only the first is searchable.
+
+## Requirements
+
+### 1. Model
+- `@Published var subbookIndex = 0` (current subbook for the selected dictionary).
+- `@Published var subbookTitles: [String] = []` — titles of the selected dictionary's subbooks.
+- `func reloadSubbooks()`: if `selected` is nil → titles = []; else open the book, read
+  `book_subbook_count` + each `book_subbook_title`, close, and set `subbookTitles`
+  (this is fast: < 30 ms). Call it whenever `selected` changes (add a `didSet` on `selected` or call it
+  from the scan/dict-picker code paths), and reset `subbookIndex = 0` on change.
+- `search()` single-dict path: use `book_select(h, subbookIndex)` (currently 0).
+- If `fullText` is on and `subbookIndex != 0`: keep current behaviour (full-text index is subbook 0)
+  but set the status suffix `（全文・先頭サブブック）` so the user isn't misled.
+- all-dict search stays subbook 0 (leave unchanged).
+
+### 2. UI
+- In `readerContent`, if `model.subbookTitles.count > 1`, show a small menu row under the dictionary
+  chips: caption `サブブック:` (11pt p.text3) + a `Menu` styled as a small chip showing the current
+  subbook title + `chevron.down` (caption 11pt, hairline border, radius 999, height 22, accent text when
+  not the first subbook). Items = subbookTitles; selecting sets `model.subbookIndex = i` and triggers
+  `model.searchNow()`.
+- Keep it visually quiet (it's secondary info).
+- Also show the subbook title in the status line when `subbookIndex != 0`:
+  `... 件 / 0.123 秒 / <dictTitle>（<subbookTitle>）`.
+
+## Constraints
+- macOS 13 APIs only, single file. Don't break favorites/history/notes/palette/citation/etc.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build    # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: subbook switcher (search auxiliary subbooks)"`.
+Report: diff stat, build tail, commit hash, deviations.

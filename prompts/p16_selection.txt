@@ -1,0 +1,54 @@
+# Task: prefill the palette with the selected text (Accessibility API, optional permission)
+
+Repo (worktree root = cwd): dictapp. ONLY edit `app/Sources/DictApp/DictApp.swift`.
+Do NOT touch core/, Package.swift, cebp.h, scripts/, README.
+
+## Context
+- macOS 13+ SwiftUI single-file app. Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- Palette: `PaletteController.shared.show()` (Carbon hotkey ⌃⌥K → non-activating NSPanel), `PaletteModel.shared`
+  (@Published query/candidates/selection; `reset()`; setting `query` triggers the debounced search via didSet).
+- Menu bar: `MenuBarExtra` with items 検索パレットを開く / DictAppを開く / 終了.
+
+## Requirements
+
+### 1. Read the frontmost app's selected text (optional, degrade silently)
+```swift
+enum SelectionReader {
+    static var isTrusted: Bool { AXIsProcessTrusted() }
+    static func frontmostSelectedText() -> String?   // nil if not trusted / no selection / unsupported
+}
+```
+- Use `import ApplicationServices` (`AXUIElementCreateSystemWide()`,
+  `AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focused)`,
+  then `kAXSelectedTextAttribute` on the focused element). Return a trimmed single-line string
+  (take up to 60 characters; if it contains newlines take the first non-empty line).
+- Never prompt for permission from this function.
+
+### 2. Palette prefill
+- In `PaletteController.show()`: after `PaletteModel.shared.reset()`, if
+  `SelectionReader.isTrusted` and the frontmost app is NOT DictApp itself (check
+  `NSWorkspace.shared.frontmostApplication?.bundleIdentifier != Bundle.main.bundleIdentifier`
+  — for the unbundled debug binary bundleIdentifier is nil, so also compare
+  `frontmostApplication?.localizedName != ProcessInfo.processInfo.processName` and skip in that case),
+  call `frontmostSelectedText()`; if non-nil and not empty → set `PaletteModel.shared.query = text`.
+- Keep the panel opening immediately (don't block on AX; wrap the AX calls in a synchronous call —
+  they are fast — or dispatch to main right after showing).
+
+### 3. Discoverability of the permission
+- In the MenuBarExtra menu add an item `アクセシビリティ許可を開く（選択テキストで引く）` that opens
+  `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility` via `NSWorkspace.shared.open`.
+  Only show this item when `!SelectionReader.isTrusted`; when trusted show a disabled
+  `選択テキストで引く: 有効` text instead (or just omit it).
+- In `PaletteView`'s bottom hint row, when `!SelectionReader.isTrusted`, append a quiet caption
+  `・選択テキスト自動入力にはアクセシビリティ許可` (caption 10, p.text3).
+
+## Constraints
+- macOS 13 APIs only. Single file. No new deps (ApplicationServices is a system framework; add `import ApplicationServices`).
+- Do not break: hotkey, palette search/keys, main window, settings.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: palette prefills selected text (Accessibility, optional)"`.
+Report: diff stat, build tail, commit hash, deviations.

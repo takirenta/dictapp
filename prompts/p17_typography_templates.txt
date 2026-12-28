@@ -1,0 +1,55 @@
+# Task: reader typography controls + note template presets (Obsidian / Logseq)
+
+Repo (worktree root = cwd): dictapp. ONLY edit `app/Sources/DictApp/DictApp.swift`.
+Do NOT touch core/, Package.swift, cebp.h, scripts/, README.
+
+## Context
+- macOS 13+ SwiftUI single-file app. Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- Settings (`SettingsView` Form): sections 表示 (文字サイズ Slider 12–24 via `@AppStorage("fontSize")`, 外観, 本文の配色,
+  読書モード `@AppStorage("readingMode")`), コピー (引用の形式), 検索履歴, ノート (`notesFolder`, `noteTemplate` TextEditor).
+- Reader body: `.font(.system(size: readingMode ? 15 : fontSize))` and
+  `.lineSpacing(readingMode ? fontSize * 0.85 : fontSize * 0.65)`.
+- `NoteTemplate.default` (frontmatter + `# 見出し` + `## 辞書` + `{{引用}}`), placeholders
+  `{{見出し}} {{読み}} {{辞書}} {{本文}} {{引用}} {{日付}}`. `noteTemplate` empty = use default.
+- Keyboard handling: `handleKey(_:)` local NSEvent monitor in ContentView (↑↓, ←→, ⌘1..9, ⌘C/⌘⇧C, ⌘D, ⌘⇧N).
+
+## Requirements
+
+### 1. Readable typography controls
+- Add `@AppStorage("lineHeight") var lineHeight: Double = 1.65` (allowed range 1.4...2.0).
+- Settings 表示 section: add a Slider `行間` 1.4...2.0 step 0.05 showing `1.65` (two decimals), below 文字サイズ.
+- Reader body:
+  - font size = `readingMode ? max(fontSize, 15) : fontSize`
+  - lineSpacing = `fontSize * (lineHeight - 1.0)` (in readingMode add +0.2 to lineHeight first).
+  - Headings/actions unchanged.
+- Keyboard: `⌘+` (and `⌘=`) increases fontSize by 1, `⌘-` decreases by 1 (clamp 12...24), `⌘0` resets to 13.
+  Handle in `handleKey(_:)` only when no text field is editing (`editingText == false`), and only for the
+  `flags == [.command]` case with chars "+"/"=" / "-" / "0". After changing, the UI must update (they are @AppStorage).
+- Also show the current font size briefly? Not required.
+
+### 2. Template presets
+- Add to `NoteTemplate`:
+  ```swift
+  static let obsidianPreset = default            // same as default is fine
+  static let logseqPreset = """
+  - ## {{見出し}}（{{辞書}}）
+    - {{本文}}
+  """
+  ```
+- In Settings ノート section, above the TextEditor add a Picker `テンプレートのプリセット`:
+  - 標準（このアプリ） → noteTemplate = ""  (meaning default)
+  - Obsidian → noteTemplate = NoteTemplate.obsidianPreset
+  - Logseq → noteTemplate = NoteTemplate.logseqPreset
+  Use a local `@State private var presetChoice = "default"` and `.onChange(of: presetChoice)` to assign
+  noteTemplate (avoid resetting user edits: only assign when the picker changes).
+  Selecting a preset updates the TextEditor contents (since it's bound to `$noteTemplate`).
+
+## Constraints
+- macOS 13 APIs only, single file. Don't break anything else.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: line-height setting, font shortcuts, template presets"`.
+Report: diff stat, build tail, commit hash, deviations.
