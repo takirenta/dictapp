@@ -16,7 +16,12 @@ struct DictInfo: Identifiable, Hashable {
 
 @MainActor
 final class DictModel: ObservableObject {
-    @Published var query = "民主主義"
+    @Published var query = "民主主義" {
+        didSet { scheduleSearch() }
+    }
+    @Published var method = 0 {
+        didSet { scheduleSearch() }
+    }
     @Published var dicts: [DictInfo] = []
     @Published var selected: String? = nil
     @Published var hits: [Hit] = []
@@ -24,6 +29,16 @@ final class DictModel: ObservableObject {
     @Published var folder = NSHomeDirectory() + "/Dictionaries/epwing"
 
     private var initialized = false
+    private var searchTask: Task<Void, Never>?
+
+    func scheduleSearch() {
+        searchTask?.cancel()
+        searchTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            self?.search()
+        }
+    }
 
     func scan() {
         if !initialized {
@@ -68,11 +83,12 @@ final class DictModel: ObservableObject {
     func search() {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, let path = selected else { hits = []; status = ""; return }
+        let title = dicts.first(where: { $0.path == path })?.title ?? ""
         let t0 = Date()
         guard let h = book_open(path) else { hits = []; status = "開けません: \(path)"; return }
         defer { book_close(h) }
         guard book_select(h, 0) == 0 else { hits = []; return }
-        let n = book_search(h, 0, q, 30)
+        let n = book_search(h, Int32(method), q, 30)
         var out: [Hit] = []
         if n > 0 {
             for i in 0..<Int(n) {
@@ -88,7 +104,7 @@ final class DictModel: ObservableObject {
             }
         }
         hits = out
-        status = "\(out.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒"
+        status = "\(out.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)"
     }
 }
 
@@ -104,11 +120,25 @@ struct DictApp: App {
 
 struct ContentView: View {
     @StateObject private var model = DictModel()
+    @State private var filter = ""
+
+    private var filteredDicts: [DictInfo] {
+        let q = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return model.dicts }
+        return model.dicts.filter {
+            $0.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive], locale: .current) != nil
+        }
+    }
 
     var body: some View {
         NavigationSplitView {
-            List(model.dicts, id: \.path, selection: $model.selected) { d in
-                Text(d.title).lineLimit(1)
+            VStack(spacing: 0) {
+                TextField("辞書を絞り込み", text: $filter)
+                    .textFieldStyle(.roundedBorder)
+                    .padding(8)
+                List(filteredDicts, id: \.path, selection: $model.selected) { d in
+                    Text(d.title).lineLimit(1)
+                }
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 320)
             .toolbar {
@@ -125,6 +155,14 @@ struct ContentView: View {
                     TextField("辞書を検索", text: $model.query)
                         .textFieldStyle(.plain)
                         .onSubmit { model.search() }
+                    Picker("検索方法", selection: $model.method) {
+                        Text("前方一致").tag(0)
+                        Text("後方一致").tag(1)
+                        Text("完全一致").tag(2)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 210)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -134,17 +172,23 @@ struct ContentView: View {
                 Text(model.status).font(.caption).foregroundStyle(.secondary)
                 Divider()
 
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 16) {
-                        ForEach(model.hits) { hit in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(hit.heading).font(.headline)
-                                Text(hit.text)
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
+                if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.hits.isEmpty {
+                    Text("該当なし")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 16) {
+                            ForEach(model.hits) { hit in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(hit.heading).font(.headline)
+                                    Text(hit.text)
+                                        .textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                Divider()
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            Divider()
                         }
                     }
                 }
