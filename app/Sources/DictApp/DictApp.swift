@@ -2132,7 +2132,7 @@ struct ContentView: View {
         )
         .preferredColorScheme(preferredScheme)
         .task {
-            leftTab = .history
+            leftTab = model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .history : .candidates
             model.scan()
             model.search()
             syncSelection()

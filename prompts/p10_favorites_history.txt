@@ -1,0 +1,89 @@
+# Task: favorites tab + history tab; replace 単語ノート with お気に入り
+
+Repo (worktree root = cwd): dictapp. ONLY edit `app/Sources/DictApp/DictApp.swift`.
+Do NOT touch core/, Package.swift, CEBP headers, scripts/, README.
+
+## Context
+- SwiftUI macOS 13+ app. Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- `SearchHistoryStore` (lines ~41-90): ObservableObject singleton, `@Published private(set) var queries: [String]`,
+  `record(_:)`, `clear()`, UserDefaults key "searchHistory" (JSON array of strings), max 50.
+- ContentView: `@State selectedHeading/selectedDict`, computed `candidates` (heading-grouped word cards),
+  `resultsPane(_:)` (status header + hint line + ScrollViewReader + CandidateRowView list),
+  `readerPane`, `toolbar` (search field, method picker, chipToggles 全辞書/全文, 全文索引を作成 button,
+  `historyMenu(p)` clock menu, dict chooser). Keys via local NSEvent monitor (`handleKey(_:)`):
+  ↑↓ candidates, ←→ dict tabs, ⌘1..9 dict, ⌘C/⌘⇧C citation, ⌘⇧N old 単語ノート.
+- Action row (`actionRow`): `citationControls(hit)` (引用をコピー pill + ▾ popover) + PillButton "単語ノート".
+- Old 単語ノート writes JSONL to Application Support/DictApp/notes.jsonl (`appendNote(for:)`, `addNoteAction`, `NoteEntry`).
+
+## Requirements
+
+### 1. FavoritesStore (new, same file, same style as SearchHistoryStore)
+```swift
+struct Favorite: Codable, Identifiable, Equatable {
+    var id: String { dict + "|" + heading }
+    let heading: String
+    let dict: String
+    let body: String      // plain body text (markers stripped)
+    let added: Date
+}
+final class FavoritesStore: ObservableObject {
+    static let shared = FavoritesStore()
+    @Published private(set) var items: [Favorite]   // newest first
+    func contains(dict: String, heading: String) -> Bool
+    func toggle(_ fav: Favorite)                     // add or remove (by id); keeps newest first
+    func remove(id: String)
+    func clear()
+}
+```
+Persist as JSON in UserDefaults key "favorites".
+
+### 2. Left pane tabs: 候補 / ★お気に入り / 履歴
+- `enum LeftTab { case candidates, favorites, history }`, `@State private var leftTab: LeftTab = .candidates`.
+- Above the results list insert a 3-segment tab strip (equal width, height 28, caption 11pt; selected =
+  accent-soft background + accent bold text; hover rowHover): labels `候補`, `お気に入り N`, `履歴`
+  (N = favorites count; when > 0 show `★` before the label).
+- **Tab content**:
+  - `.candidates` → current status header + hint + candidate list (unchanged).
+  - `.favorites` → filter TextField `お気に入りを絞り込み` (case-insensitive contains on heading/dict) then
+    rows: ★ (amber #FFB800), heading (13 semibold), sub line `dict ・ MM/dd` (11 text2). Row click:
+    `model.setQueryAndSearch(favorite.heading)` (this re-runs the search; selection sync picks it up).
+    Row contextMenu: `削除` → store.remove(id:). Show a count line at the top like `お気に入り 12語`.
+  - `.history` → rows: query text (13), sub line `N件 ・ MM/dd HH:mm` when available; row click →
+    `model.setQueryAndSearch(query)`; contextMenu `削除` (remove single entry);
+    header row with a trailing 「履歴を消去」 button (caption, accent) that calls history.clear().
+- **Auto-switch**: on appear and whenever `model.query` becomes empty → `leftTab = .history`;
+  when the user types a non-empty query → `leftTab = .candidates`.
+- **Remove the clock icon menu** from the toolbar (`historyMenu(p)` call and the helper if unused).
+
+### 3. History store: add date + count (with migration)
+- Change `SearchHistoryStore.queries` to `items: [HistoryItem]` where
+  `struct HistoryItem: Codable, Identifiable { id: String { query }, query: String, date: Date?, count: Int? }`.
+- Keep `record(_:)` API behaviour (dedupe, newest first, cap 50), add `record(query:count:date:)`
+  or an `updateCount(for query: String, count: Int)`; simplest: `record(_ q: String)` inserts with
+  `date: Date(), count: nil`, and a new `setCount(_ n: Int, for query: String)` fills count for the top item.
+  Call `history.setCount(model.hits.count, for: q)` in `search()` after hits are assigned.
+- Migration: if the stored JSON is an array of strings (old format), convert to HistoryItem with nil date/count.
+
+### 4. Action row: お気に入り toggle (remove 単語ノート)
+- Remove the 「単語ノート」 PillButton from `actionRow`, and delete the old JSONL note code
+  (`NoteEntry`, `appendNote(for:)`, `addNoteAction`) — favorites replace it.
+- Add a favorite toggle pill after `citationControls`:
+  - not favorited: outline pill with `☆ お気に入り` (text p.text);
+  - favorited: `★ お気に入り済み` in accent-soft fill + accent text + accent border.
+  - click = toggle using `FavoritesStore.shared` with heading = `normalizedHeading(hit.heading)`,
+    dict = hit.dictTitle, body = `plainBody(for:)`, added = Date(); show toast
+    `お気に入りに追加しました` / `お気に入りから削除しました`.
+- Keyboard: `⌘D` toggles favorite for the shown hit (replace the old ⌘⇧N handling; keep ⌘⇧C citation).
+- Update the hint line: `↑↓ 候補 ・ ←→ 辞書 ・ ⌘C 引用 ・ ⌘D お気に入り`.
+
+## Constraints
+- macOS 13 APIs only, single file, no new files/deps. Keep dark/sepia palettes (use p.* colors).
+- Do not break: candiate list, keyboard navigation, citation menu, settings, full-text, settings scene.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+```
+Also grep that `appendNote`, `NoteEntry`, `historyMenu(` are gone. Do NOT launch the GUI.
+Commit: `git add -A && git commit -m "app: favorites and history tabs; favorite toggle replaces word-note"`.
+Report: diff stat, build tail, commit hash, deviations.
