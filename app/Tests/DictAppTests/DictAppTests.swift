@@ -73,19 +73,20 @@ final class DictAppTests: XCTestCase {
 
     // MARK: - Highlighting
 
-    func testHighlightedPreservesTextAndHasBackgroundRun() {
+    func testHighlightedPreservesTextAndUsesColourOnly() {
         let text = "これは民主主義のテストです"
         let result = highlighted(text, query: "民主", base: .primary, highlight: .yellow)
         XCTAssertEqual(String(result.characters), text)
         let runs = Array(result.runs)
         XCTAssertFalse(runs.isEmpty)
+        // The query run is tinted with the highlight colour but carries no background box.
         let highlightedRuns = runs.filter { run in
-            run.backgroundColor != nil
+            run.foregroundColor == .yellow
         }
         XCTAssertFalse(highlightedRuns.isEmpty)
-        // The highlighted run(s) should cover the query occurrences.
         let highlightedText = highlightedRuns.map { String(result.characters[$0.range]) }.joined()
         XCTAssertEqual(highlightedText, "民主")
+        XCTAssertTrue(runs.allSatisfy { $0.backgroundColor == nil })
     }
 
     func testHighlightedNoMatchStillReturnsOriginalText() {
