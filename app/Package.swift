@@ -23,6 +23,11 @@ let package = Package(
                     "-L", ebLibDir, "-leb", "-lz", "-liconv", "-lresolv"
                 ])
             ]
+        ),
+        .testTarget(
+            name: "DictAppTests",
+            dependencies: ["DictApp"],
+            path: "Tests/DictAppTests"
         )
     ]
 )
