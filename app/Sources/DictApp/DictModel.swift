@@ -278,6 +278,18 @@ final class DictModel: ObservableObject {
             out.append(DictInfo(path: item.path, title: item.title + "（ユーザー辞書）"))
         }
         out.sort { $0.title < $1.title }
+        // The same dictionary is sometimes installed twice (two folders, same title).
+        // Collapse those by normalised title so hits and the reader never repeat a book.
+        var seenTitles = Set<String>()
+        out = out.filter { d in
+            let key = d.title
+                .replacingOccurrences(of: " ", with: "")
+                .replacingOccurrences(of: "　", with: "")
+                .lowercased()
+            if seenTitles.contains(key) { return false }
+            seenTitles.insert(key)
+            return true
+        }
         dicts = out
         if selected == nil || !out.contains(where: { $0.path == selected }) {
             let prefs = ["広辞苑", "大辞林", "大辞泉", "明鏡"]
