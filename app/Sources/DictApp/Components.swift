@@ -476,20 +476,24 @@ struct DictionaryPickerView: View {
 
 struct KeyMonitorView: NSViewRepresentable {
     let onKeyDown: (NSEvent) -> Bool
+    var onScroll: ((NSEvent) -> Bool)? = nil
 
     func makeNSView(context: Context) -> KeyMonitorNSView {
         let view = KeyMonitorNSView()
         view.onKeyDown = onKeyDown
+        view.onScroll = onScroll
         return view
     }
 
     func updateNSView(_ nsView: KeyMonitorNSView, context: Context) {
         nsView.onKeyDown = onKeyDown
+        nsView.onScroll = onScroll
     }
 }
 
 final class KeyMonitorNSView: NSView {
     var onKeyDown: ((NSEvent) -> Bool)?
+    var onScroll: ((NSEvent) -> Bool)?
     private var monitor: Any?
 
     override func viewDidMoveToWindow() {
@@ -508,8 +512,12 @@ final class KeyMonitorNSView: NSView {
 
     private func installMonitor() {
         guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, let onKeyDown = self.onKeyDown else { return event }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [weak self] event in
+            guard let self else { return event }
+            if event.type == .scrollWheel {
+                return self.onScroll?(event) == true ? nil : event
+            }
+            guard let onKeyDown = self.onKeyDown else { return event }
             return onKeyDown(event) ? nil : event
         }
     }

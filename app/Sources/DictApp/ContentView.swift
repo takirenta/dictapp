@@ -67,6 +67,8 @@ struct ContentView: View {
     @State private var selectedHeading: String?
     @State private var selectedDict: String?
     @State private var navStack: [NavSnapshot] = []
+    @State private var swipeAccumX: CGFloat = 0
+    @State private var swipeFired = false
     @State private var isNavigating = false
     @State private var pendingRestore: (heading: String?, dict: String?)? = nil
     @State private var suggestions: [String] = []
@@ -188,6 +190,34 @@ struct ContentView: View {
             selectedDict = candidate.hits.first?.dictTitle
         }
         return true
+    }
+
+    private func handleScroll(_ event: NSEvent) -> Bool {
+        guard event.hasPreciseScrollingDeltas else { return false }
+        switch event.phase {
+        case .began:
+            swipeAccumX = 0
+            swipeFired = false
+            fallthrough
+        case .changed:
+            swipeAccumX += event.scrollingDeltaX
+            if abs(swipeAccumX) > 110,
+               abs(swipeAccumX) > abs(event.scrollingDeltaY) * 2,
+               !swipeFired,
+               !navStack.isEmpty {
+                swipeFired = true
+                if swipeAccumX > 0 {
+                    goBack()
+                }
+            }
+            return false
+        case .ended, .cancelled:
+            swipeAccumX = 0
+            swipeFired = false
+            return false
+        default:
+            return false
+        }
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
@@ -1146,7 +1176,7 @@ struct ContentView: View {
         .frame(minWidth: 900, minHeight: 560)
         .background(p.bg)
         .background(
-            KeyMonitorView(onKeyDown: { event in handleKey(event) })
+            KeyMonitorView(onKeyDown: { handleKey($0) }, onScroll: { handleScroll($0) })
                 .allowsHitTesting(false)
         )
         .preferredColorScheme(preferredScheme)
