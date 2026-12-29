@@ -88,20 +88,14 @@ enum NoteWriter {
         return false
     }
 
+    /// Characters allowed in a leading reading prefix that gets stripped (e.g. `shazetsu謝絶`).
+    /// Kana is deliberately NOT included: 「お土産」「お茶」「ご飯」 start with a kana prefix that is
+    /// part of the word, and stripping it once turned お土産 into 土産（候補から消える）.
     private static func isReadingPrefixChar(_ ch: Character) -> Bool {
         if ch.isASCII {
             return ch.isLetter || ch.isNumber || ch == " " || ch == "-"
         }
-        if ch == "　" || ch == " " || ch == "・" || ch == "-" || ch == "‐" || ch == "—" {
-            return true
-        }
-        for scalar in ch.unicodeScalars {
-            switch scalar.value {
-            case 0x3041...0x309F, 0x30A0...0x30FF, 0x30FC: return true
-            default: continue
-            }
-        }
-        return false
+        return ch == "　" || ch == " " || ch == "・" || ch == "-" || ch == "‐" || ch == "—"
     }
 
     private static func coreWord(_ s: String) -> String {

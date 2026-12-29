@@ -126,6 +126,15 @@ final class DictAppTests: XCTestCase {
         XCTAssertEqual(byTitle, byTitle.sorted())
     }
 
+    func testKanaPrefixIsPartOfTheWord() {
+        // Regression: 「お」 must not be treated as a glued reading prefix (お土産 → 土産 was wrong).
+        XCTAssertEqual(NoteWriter.normalizedHeading("お土産"), "お土産")
+        XCTAssertEqual(NoteWriter.normalizedHeading("お茶"), "お茶")
+        XCTAssertEqual(NoteWriter.displayHeading("お-みやげ【お土産】"), "お土産")
+        XCTAssertEqual(NoteWriter.displayHeading("おみやげ[お土産]"), "お土産")
+        XCTAssertEqual(NoteWriter.displayHeading("しんまくにおえぬ慎莫に負えぬ"), "しんまくにおえぬ慎莫に負えぬ")
+    }
+
     func testNormalizedHeadingKeepsMainWordForKanjiBracket() {
         XCTAssertEqual(NoteWriter.normalizedHeading("民主主義［制］"), "民主主義")
         XCTAssertEqual(NoteWriter.normalizedHeading("民主主義【みんしゅしゅぎ】"), "民主主義")

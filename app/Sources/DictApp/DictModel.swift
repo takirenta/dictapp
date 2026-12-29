@@ -167,10 +167,18 @@ final class DictModel: ObservableObject {
         }
         switch candidateSort {
         case .standard:
+            // Relevance first: exact heading > heading prefix > heading contains > body-only hits
+            // (条件検索 hits such as 類語辞典の分類番号 can never outrank a real heading match).
+            func matchRank(_ h: String) -> Int {
+                if h == trimmed { return 0 }
+                if h.hasPrefix(trimmed) { return 1 }
+                if h.contains(trimmed) { return 2 }
+                return 3
+            }
             let sorted = indexed.sorted { lhs, rhs in
-                let lhsExact = lhs.candidate.heading == trimmed
-                let rhsExact = rhs.candidate.heading == trimmed
-                if lhsExact != rhsExact { return lhsExact }
+                let lr = matchRank(lhs.candidate.heading)
+                let rr = matchRank(rhs.candidate.heading)
+                if lr != rr { return lr < rr }
                 if lhs.candidate.heading != rhs.candidate.heading {
                     return lhs.candidate.heading < rhs.candidate.heading
                 }
