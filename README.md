@@ -153,7 +153,7 @@ MDict（.mdx）は `~/Dictionaries/mdict_extracted` に展開して置きます�
 - コトノコ（Kotonoko）— かつての macOS 向け EPWING ビューア（BSD-3-Clause）
 - EBWin / EBMac / EBPocket（EB シリーズ）— EPWING ビューアの草分け
 
-本アプリのコードは上記いずれの実装からも流用していません（libeb の OSS のみ利用）。外字の Unicode 対応表（`app/Resources/GaijiTables.json`）は EBMac の外字表を参考に作成しています。
+本アプリのコードは上記いずれの実装からも流用していません（libeb の OSS のみ利用）。外字の Unicode 対応表（`app/Resources/GaijiTables.json`）は EBMac の外字表および EBStudio 公開の EBWin 外字マップ（EBWin_GAIJI_Map／EBWin4 同梱、改変・再利用可）を参考に作成しています。
 
 ## ライセンス
 

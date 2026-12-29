@@ -139,6 +139,10 @@ final class DictAppTests: XCTestCase {
         XCTAssertEqual(h["41526"], "\u{0113}")
         let rules = obj["dicts"] as! [[String: String]]
         XCTAssertTrue(rules.contains { ($0["match"] ?? "").contains("世界大百科") })
+        // 小学館 中日／日中辞典 (EBXA-C) table from EBWin's ZHONG_RI-ExtB.map
+        let zh = (tables["ZHONG_RI_EXTB"] as! [String: Any])["h"] as! [String: String]
+        XCTAssertEqual(zh["42595"], "\u{3010}")
+        XCTAssertTrue(rules.contains { ($0["match"] ?? "").contains("小学館「中日") })
     }
 
     func testKanaPrefixIsPartOfTheWord() {
