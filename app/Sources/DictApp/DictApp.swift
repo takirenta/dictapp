@@ -4,6 +4,8 @@ import Foundation
 
 @main
 struct DictApp: App {
+    @Environment(\.openWindow) private var openWindow
+
     init() {
         HotKey.install()
     }
@@ -14,8 +16,28 @@ struct DictApp: App {
         }
         .defaultSize(width: 1040, height: 640)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("DictApp について") {
+                    openWindow(id: "about")
+                }
+            }
+            CommandGroup(after: .appInfo) {
+                Button("アップデートを確認…") {
+                    UpdateChecker.check()
+                }
+            }
+            CommandGroup(replacing: .help) {
+                Button("DictApp ヘルプ") {
+                    NSWorkspace.shared.open(URL(string: "https://github.com/takirenta/dictapp#readme")!)
+                }
+            }
             ReadingModeCommands()
         }
+
+        Window("DictApp について", id: "about") {
+            AboutView()
+        }
+        .windowResizability(.contentSize)
 
         Settings {
             SettingsView()
