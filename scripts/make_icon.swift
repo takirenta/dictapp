@@ -1,6 +1,8 @@
 import AppKit
 import CoreGraphics
 
+// Quirel app icon: warm paper squircle with an ink-navy "Q" drawn as a ring and a
+// vermilion ribbon tail (bookmark). Flat, high-contrast, readable at 16–32 px.
 func renderIcon(pixel: Int) -> Data? {
     let s = CGFloat(pixel)
     let cs = CGColorSpaceCreateDeviceRGB()
@@ -13,39 +15,54 @@ func renderIcon(pixel: Int) -> Data? {
     let inset = s * (100.0 / 1024.0)
     let rect = CGRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
     let radius = rect.width * (185.0 / 824.0)
-    let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    let body = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
 
+    // Plate with a soft baked shadow, then a clean warm paper gradient
     ctx.saveGState()
-    ctx.addPath(path)
-    ctx.clip()
-    let c1 = CGColor(red: 0.06, green: 0.10, blue: 0.20, alpha: 1)
-    let c2 = CGColor(red: 0.11, green: 0.22, blue: 0.47, alpha: 1)
-    let grad = CGGradient(colorsSpace: cs, colors: [c1, c2] as CFArray, locations: [0, 1])!
-    ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: s), end: CGPoint(x: s, y: 0), options: [])
+    ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.008), blur: s * 0.022,
+                  color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.26))
+    ctx.addPath(body)
+    ctx.setFillColor(CGColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 1))
+    ctx.fillPath()
     ctx.restoreGState()
 
-    // glyph 辞 in a strong gothic face, optically centered
-    let glyph = "辞"
-    let fontSize = rect.height * 0.60
-    let font = NSFont(name: "HiraginoSans-W6", size: fontSize)
-        ?? NSFont(name: "HiraginoSans-W8", size: fontSize)
-        ?? NSFont(name: "Hiragino Sans", size: fontSize)
-        ?? NSFont.systemFont(ofSize: fontSize, weight: .heavy)
-    let attrs: [NSAttributedString.Key: Any] = [
-        .font: font,
-        .foregroundColor: NSColor(white: 1, alpha: 0.97)
-    ]
-    let str = NSAttributedString(string: glyph, attributes: attrs)
-    let textSize = str.size()
+    ctx.saveGState()
+    ctx.addPath(body)
+    ctx.clip()
+    let paperTop = CGColor(red: 1.0, green: 0.996, blue: 0.984, alpha: 1)     // #FFFEFB
+    let paperBottom = CGColor(red: 0.941, green: 0.918, blue: 0.859, alpha: 1) // #F0EADB
+    let grad = CGGradient(colorsSpace: cs, colors: [paperTop, paperBottom] as CFArray, locations: [0, 1])!
+    ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: s), end: CGPoint(x: 0, y: 0), options: [])
+    ctx.restoreGState()
 
-    let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: false)
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = nsCtx
-    let drawRect = CGRect(x: rect.midX - textSize.width / 2,
-                          y: rect.midY - textSize.height / 2,
-                          width: textSize.width, height: textSize.height)
-    str.draw(in: drawRect)
-    NSGraphicsContext.restoreGraphicsState()
+    // "Q": lighter ring + straight rounded tail (same stroke logic as type), optically centred
+    let ink = CGColor(red: 0.086, green: 0.192, blue: 0.333, alpha: 1)      // #163155
+    let ribbon = CGColor(red: 0.769, green: 0.204, blue: 0.122, alpha: 1)   // #C4341F
+    let lineW = rect.width * 0.108
+    let bowlR = rect.width * 0.235
+    let cx = rect.midX - rect.width * 0.012
+    let cy = rect.midY + rect.height * 0.014
+
+    // Ring
+    ctx.setStrokeColor(ink)
+    ctx.setLineWidth(lineW)
+    ctx.strokeEllipse(in: CGRect(x: cx - bowlR, y: cy - bowlR, width: bowlR * 2, height: bowlR * 2))
+
+    // Tail: one clean diagonal capsule crossing the lower-right of the ring
+    let tailW = lineW * 0.78
+    let dir: CGFloat = -.pi / 4
+    let ux = cos(dir), uy = sin(dir)
+    // start near the inner rim (keep the counter open), end just past the outer rim
+    let d0 = bowlR - lineW * 0.5 + tailW * 0.60
+    let d1 = bowlR + lineW * 0.5 + rect.width * 0.052
+    let p0 = CGPoint(x: cx + ux * d0, y: cy + uy * d0)
+    let p1 = CGPoint(x: cx + ux * d1, y: cy + uy * d1)
+    ctx.setStrokeColor(ribbon)
+    ctx.setLineWidth(tailW)
+    ctx.setLineCap(.round)
+    ctx.move(to: p0)
+    ctx.addLine(to: p1)
+    ctx.strokePath()
 
     guard let cg = ctx.makeImage() else { return nil }
     let rep = NSBitmapImageRep(cgImage: cg)
