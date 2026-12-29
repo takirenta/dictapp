@@ -80,6 +80,39 @@ enum NoteWriter {
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Display name for a heading: prefer the kanji form.
+    /// `石母田正【いしもだしょう】` (kanji first, kana reading inside brackets) must yield 石母田正,
+    /// while `いしもだ‐しょう【石母田正】` also yields 石母田正.
+    static func displayHeading(_ h: String) -> String {
+        let s = cleanHeading(h)
+        guard let a = s.firstIndex(of: "【"), let b = s.lastIndex(of: "】"), a < b else { return s }
+        let inside = String(s[s.index(after: a)..<b]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let before = String(s[..<a]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if isKanaOnly(inside), hasKanji(before) { return before }
+        return inside
+    }
+
+    private static func isKanaOnly(_ s: String) -> Bool {
+        guard !s.isEmpty else { return false }
+        for ch in s.unicodeScalars {
+            switch ch.value {
+            case 0x3041...0x309F, 0x30A0...0x30FF, 0x30FC, 0x3000...0x3003: continue   // hiragana, katakana, ー
+            default: return false
+            }
+        }
+        return true
+    }
+
+    private static func hasKanji(_ s: String) -> Bool {
+        for ch in s.unicodeScalars {
+            switch ch.value {
+            case 0x4E00...0x9FFF, 0x3400...0x4DBF, 0xF900...0xFAFF, 0x3005: return true  // CJK, 々
+            default: continue
+            }
+        }
+        return false
+    }
+
     static func cleanHeading(_ h: String) -> String {
         var s = h.trimmingCharacters(in: .whitespacesAndNewlines)
         let junk: Set<Character> = ["◆","◇","■","□","▲","△","▼","▽","●","○","◎","◯","★","☆",

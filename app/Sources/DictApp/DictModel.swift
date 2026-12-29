@@ -190,7 +190,7 @@ final class DictModel: ObservableObject {
                 for line in text.split(separator: "\n") {
                     if processed > 400 { break }
                     processed += 1
-                    let word = NoteWriter.normalizedHeading(String(line))
+                    let word = NoteWriter.displayHeading(String(line))
                     // Skip single-character headings (kanji entries list hundreds of references → noise).
                     guard word.count >= 2 else { continue }
                     if counts[word] == nil { order.append(word) }

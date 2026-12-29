@@ -94,4 +94,13 @@ final class DictAppTests: XCTestCase {
         XCTAssertEqual(String(result.characters), text)
         XCTAssertTrue(result.runs.allSatisfy { $0.backgroundColor == nil })
     }
+
+    func testDisplayHeadingPrefersKanji() {
+        XCTAssertEqual(NoteWriter.displayHeading("いしもだ‐しょう【石母田正】‥シヤウ"), "石母田正")
+        XCTAssertEqual(NoteWriter.displayHeading("石母田正【いしもだしょう】"), "石母田正")
+        XCTAssertEqual(NoteWriter.displayHeading("みんしゅ‐しゅぎ【民主主義】"), "民主主義")
+        XCTAssertEqual(NoteWriter.displayHeading("アジア【Asia】"), "Asia")
+        XCTAssertEqual(NoteWriter.displayHeading("あ【阿】"), "阿")
+        XCTAssertEqual(NoteWriter.displayHeading("語源"), "語源")
+    }
 }
