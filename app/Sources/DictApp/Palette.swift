@@ -341,8 +341,15 @@ final class PaletteController {
             )
             panel.setFrameOrigin(origin)
         }
+        // Activate the app so keyboard events reach the panel, then make the
+        // floating panel key (it stays above the main window).
+        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.makeKey()
+        DispatchQueue.main.async { [weak panel] in
+            panel?.makeKey()
+            panel?.orderFrontRegardless()
+        }
     }
 
     func hide() {
@@ -582,6 +589,8 @@ private struct PaletteView: View {
             PaletteController.shared.hide()
             return nil
         case 36, 76:
+            // Enter only acts when there is a hit; otherwise swallow it (no close).
+            guard model.currentHit() != nil else { return nil }
             model.copyCitation()
             PaletteController.shared.hide()
             return nil

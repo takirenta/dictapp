@@ -32,6 +32,7 @@ struct DictApp: App {
                 }
             }
             DictFolderCommands()
+            SearchCommands()
             ReadingModeCommands()
         }
 
@@ -64,6 +65,27 @@ struct DictApp: App {
             Button("終了") {
                 NSApp.terminate(nil)
             }
+        }
+    }
+}
+
+extension Notification.Name {
+    static let dictAppFocusSearch = Notification.Name("DictAppFocusSearch")
+    static let dictAppClearSearch = Notification.Name("DictAppClearSearch")
+}
+
+struct SearchCommands: Commands {
+    var body: some Commands {
+        CommandMenu("検索") {
+            Button("検索フィールドへ") {
+                NotificationCenter.default.post(name: .dictAppFocusSearch, object: nil)
+            }
+            .keyboardShortcut("f", modifiers: [.command])
+
+            Button("検索語を消去") {
+                NotificationCenter.default.post(name: .dictAppClearSearch, object: nil)
+            }
+            .keyboardShortcut(.delete, modifiers: [.command])
         }
     }
 }

@@ -864,6 +864,11 @@ struct ContentView: View {
     }
 
     private func jumpToTerm(_ term: String) {
+        let target = term
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak model = self.model] in
+            guard let model else { return }
+            if model.hits.isEmpty { self.showToast("「\(target)」は見つかりません") }
+        }
         navStack.append(NavSnapshot(
             query: model.query,
             method: model.method,
@@ -1221,6 +1226,14 @@ struct ContentView: View {
             model.scan()
             model.search()
             syncSelection()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .dictAppFocusSearch)) { _ in
+            queryFocused = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .dictAppClearSearch)) { _ in
+            model.query = ""
+            model.searchNow()
+            queryFocused = true
         }
         .onChange(of: candidateSort) { _ in
             model.rebuildCandidates()
