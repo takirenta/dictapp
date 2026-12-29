@@ -328,6 +328,76 @@ pub fn ft_search(db_path: &str, query: &str, limit: i32) -> Result<Vec<(String, 
     Ok(out)
 }
 
+
+/// Heading-only FTS lookup (trigram phrase on the `heading` column, LIKE for short queries).
+pub fn ft_heading_search(db_path: &str, query: &str, limit: i32) -> Result<Vec<String>, String> {
+    let conn = Connection::open(db_path).map_err(|e| format!("open db: {e}"))?;
+    let mut out = Vec::new();
+    if query.chars().count() >= 3 {
+        let escaped = query.replace('"', "\"\"");
+        let match_expr = format!("heading : \"{escaped}\"");
+        let mut stmt = conn
+            .prepare("SELECT heading FROM entries WHERE entries MATCH ?1 LIMIT ?2")
+            .map_err(|e| format!("prepare: {e}"))?;
+        let rows = stmt
+            .query_map(params![match_expr, limit], |row| row.get::<_, String>(0))
+            .map_err(|e| format!("query: {e}"))?;
+        for row in rows {
+            out.push(row.map_err(|e| format!("row: {e}"))?);
+        }
+    } else {
+        let mut stmt = conn
+            .prepare("SELECT heading FROM entries WHERE heading LIKE '%'||?1||'%' LIMIT ?2")
+            .map_err(|e| format!("prepare: {e}"))?;
+        let rows = stmt
+            .query_map(params![query, limit], |row| row.get::<_, String>(0))
+            .map_err(|e| format!("query: {e}"))?;
+        for row in rows {
+            out.push(row.map_err(|e| format!("row: {e}"))?);
+        }
+    }
+    Ok(out)
+}
+
+/// C entry for Swift: write heading-only matches, one per line (sanitized).
+#[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub extern "C" fn ft_heading_search_c(
+    db_path: *const c_char,
+    query: *const c_char,
+    limit: c_int,
+    out: *mut c_char,
+    outsz: c_int,
+) -> c_int {
+    let (Some(db), Some(q)) = (ft_c_str(db_path), ft_c_str(query)) else {
+        return -1;
+    };
+    let hits = match ft_heading_search(&db, &q, limit) {
+        Ok(h) => h,
+        Err(_) => return -1,
+    };
+    let mut buf = String::new();
+    for heading in &hits {
+        buf.push_str(&ft_sanitize_field(heading));
+        buf.push('\n');
+    }
+    if !out.is_null() && outsz > 0 {
+        let cap = (outsz as usize).saturating_sub(1);
+        let mut end = 0usize;
+        for line in buf.split_inclusive('\n') {
+            if end + line.len() > cap {
+                break;
+            }
+            end += line.len();
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(buf.as_ptr(), out as *mut u8, end);
+            *out.add(end) = 0;
+        }
+    }
+    hits.len() as c_int
+}
+
 /// Extract the inner text of every `[[R:...]]` span from `body`, honoring
 /// nested markers such as `[[G:...]]` inside a reference span.
 fn ft_r_spans(body: &str) -> Vec<&str> {

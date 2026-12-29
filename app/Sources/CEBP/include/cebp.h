@@ -18,6 +18,7 @@ int scan_books_c(const char *root, char *out, int outsz);
 int gaiji_png(void *vh, int wide, int code, char *out, int outsz);
 int ft_build_c(const char *book_path, const char *db_path, char *err, int errsz);
 int ft_search_c(const char *db_path, const char *query, int limit, char *out, int outsz);
+int ft_heading_search_c(const char *db_path, const char *query, int limit, char *out, int outsz);
 int ft_backlinks_c(const char *db_path, const char *term, int limit, char *out, int outsz);
 int ft_marker_segment_c(const char *db_path, const char *marker, char *out, int outsz);
 int mdict_search_c(const char *mdx_path, const char *query, int method, int limit, char *out, int outsz);

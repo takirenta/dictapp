@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 @testable import DictApp
+import CEBP
 
 final class DictAppTests: XCTestCase {
     // MARK: - Marker helpers
@@ -143,6 +144,27 @@ final class DictAppTests: XCTestCase {
         let zh = (tables["ZHONG_RI_EXTB"] as! [String: Any])["h"] as! [String: String]
         XCTAssertEqual(zh["42595"], "\u{3010}")
         XCTAssertTrue(rules.contains { ($0["match"] ?? "").contains("小学館「中日") })
+    }
+
+    func testReadingPrefix() {
+        XCTAssertEqual(DictModel.readingPrefix(of: "あいあいがさ【相合傘で行く】（和英）"), "あいあいがさ")
+        XCTAssertEqual(DictModel.readingPrefix(of: "よたもの【与太者】（和英）"), "よたもの")
+        XCTAssertEqual(DictModel.readingPrefix(of: "くさのね-みんしゅしゅぎ【草の根民主主義】"), "")   // 記号入りは除外
+        XCTAssertEqual(DictModel.readingPrefix(of: "相合傘で行く"), "")
+    }
+
+    func testHeadingBridgeFindsDaijirinWaEiHeading() throws {
+        // The 大辞林 和英 entry 「あいあいがさ【相合傘で行く】（和英）」 is not reachable through the
+        // book's EPWING word index (key is only 相合傘/あいあいがさ); the FTS-heading bridge must find it.
+        let book = NSHomeDirectory() + "/Dictionaries/epwing/1.Kokugo/Daijirin"
+        let db = DictModel.fullTextIndexURL(for: book).path
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: book) && FileManager.default.fileExists(atPath: db))
+        _ = dict_init()
+        let dicts = [DictInfo(path: book, title: "三省堂　スーパー大辞林")]
+        let hits = DictModel.searchAllBooks(dicts: dicts, query: "相合傘で行く", method: 5).hits
+        XCTAssertTrue(hits.contains { $0.heading.contains("相合傘で行く") },
+                      "bridge hits: \(hits.map(\.heading))")
+        XCTAssertTrue(hits.contains { $0.dictTitle.contains("大辞林") })
     }
 
     func testRefTermStripsArrowDecorations() {

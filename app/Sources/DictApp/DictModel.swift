@@ -1042,12 +1042,79 @@ final class DictModel: ObservableObject {
 
     nonisolated static func searchAllBooks(dicts: [DictInfo], query q: String, method: Int32, retryVariants: Bool = true) -> AllSearchResult {
         let primary = searchAllBooksPass(dicts: dicts, query: q, method: method)
-        if !retryVariants || !primary.hits.isEmpty { return primary }
-        for v in queryVariants(q).dropFirst() {
-            let r = searchAllBooksPass(dicts: dicts, query: v, method: method)
-            if !r.hits.isEmpty { return r }
+        if !primary.hits.isEmpty { return primary }
+        if retryVariants {
+            for v in queryVariants(q).dropFirst() {
+                let r = searchAllBooksPass(dicts: dicts, query: v, method: method)
+                if !r.hits.isEmpty { return r }
+            }
+        }
+        // Last resort for auto mode: FTS heading → kana reading → EPWING lookup.
+        if method == 5 {
+            let bridge = headingBridgeHits(dicts: dicts, query: q)
+            if !bridge.isEmpty { return AllSearchResult(hits: bridge, booksWithHits: Set(bridge.map(\.dictTitle)).count) }
         }
         return primary
+    }
+
+    /// Leading kana reading of a heading: 「あいあいがさ【相合傘で行く】（和英）」→ あいあいがさ.
+    nonisolated static func readingPrefix(of heading: String) -> String {
+        let cut = heading.firstIndex(where: { "【（(　 ".contains($0) }) ?? heading.endIndex
+        let s = String(heading[..<cut]).trimmingCharacters(in: .whitespaces)
+        guard !s.isEmpty else { return "" }
+        let kanaOnly = s.unicodeScalars.allSatisfy { sc in
+            (0x3041...0x309F).contains(sc.value) || (0x30A0...0x30FF).contains(sc.value)
+                || sc.value == 0x30FC || sc.value == 0x30FB
+        }
+        return kanaOnly ? s : ""
+    }
+
+    /// Fallback when the book's EPWING word index has no key for the kanji form (e.g. 大辞林 和英
+    /// indexes 「相合傘で行く」 only under 「相合傘」/「あいあいがさ」): look the heading up in our
+    /// full-text index, take its kana reading, and re-query the book by that reading.
+    nonisolated static func headingBridgeHits(dicts: [DictInfo], query q: String) -> [Hit] {
+        var out: [Hit] = []
+        var buf = [CChar](repeating: 0, count: 1 << 16)
+        for d in dicts {
+            if d.path.hasSuffix(".mdx") || d.path.hasSuffix(".usrdict") { continue }
+            let dbPath = fullTextIndexURL(for: d.path).path
+            guard FileManager.default.fileExists(atPath: dbPath) else { continue }
+            let n = buf.withUnsafeMutableBufferPointer { p in
+                ft_heading_search_c(dbPath, q, 8, p.baseAddress, Int32(p.count))
+            }
+            guard n > 0 else { continue }
+            let lines = String(cString: buf).split(separator: "\n").map(String.init)
+            for rawHeading in lines {
+                let target = stripGaijiMarkers(rawHeading)
+                let reading = readingPrefix(of: target)
+                guard !reading.isEmpty else { continue }
+                ebLock.lock()
+                defer { ebLock.unlock() }
+                guard let h = BookHandleCache.shared.get(d.path) else { continue }
+                _ = book_select(h, 0)
+                let hits = book_search(h, 0, reading, 24)
+                guard hits > 0 else { continue }
+                for i in 0..<Int(hits) {
+                    var hb = [CChar](repeating: 0, count: 2048)
+                    hb.withUnsafeMutableBufferPointer { p in
+                        _ = book_hit_heading(h, Int32(i), p.baseAddress, Int32(p.count))
+                    }
+                    let heading = stripGaijiMarkers(String(cString: hb))
+                    guard heading == target else { continue }
+                    var tb = [CChar](repeating: 0, count: 65536)
+                    tb.withUnsafeMutableBufferPointer { p in
+                        _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
+                    }
+                    let rawBody = stripLeadingHeading(String(cString: tb), heading: heading)
+                    let body = expandStubBody(rawBody, heading: heading, bookPath: d.path)
+                    out.append(Hit(heading: heading,
+                                   segments: segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: d.title), wideGaiji: GaijiMaps.wide(forTitle: d.title), cacheKey: d.title),
+                                   dictTitle: d.title))
+                }
+            }
+            if out.count >= 60 { break }
+        }
+        return out
     }
 
     nonisolated private static func searchAllBooksPass(dicts: [DictInfo], query q: String, method: Int32) -> AllSearchResult {
