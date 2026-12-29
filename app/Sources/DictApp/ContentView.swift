@@ -1192,19 +1192,19 @@ struct ContentView: View {
                 .foregroundStyle(p.text2)
                 .lineLimit(1)
             VStack(spacing: DS.sp8) {
-                if model.method != 0 {
+                if model.method != 0 && model.method != 5 {
                     PillButton(title: "前方一致で探す", primary: true, palette: p) {
                         model.method = 0
                         model.searchNow()
                     }
                 }
                 if hasIndex {
-                    PillButton(title: "全文検索で探す", primary: model.method == 0, palette: p) {
+                    PillButton(title: "全文検索で探す", primary: model.method == 0 || model.method == 5, palette: p) {
                         model.fullText = true
                         model.searchNow()
                     }
                 } else {
-                    PillButton(title: "全文索引を作成して探す", primary: model.method == 0, palette: p) {
+                    PillButton(title: "全文索引を作成して探す", primary: model.method == 0 || model.method == 5, palette: p) {
                         if let path = model.selected, path.hasSuffix(".mdx") {
                             showToast("全文索引は EPWING 辞書のみ")
                         } else {

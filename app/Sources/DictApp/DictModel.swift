@@ -43,7 +43,7 @@ final class DictModel: ObservableObject {
     @Published var query = "民主主義" {
         didSet { scheduleSearch() }
     }
-    @Published var method = 0 {
+    @Published var method = 5 {   // 既定は自動（前方+後方+クロス+条件の統合、EBMac の自動検索相当）
         didSet { scheduleSearch() }
     }
     @Published var searchAll = true {
