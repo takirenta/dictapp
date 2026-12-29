@@ -105,6 +105,42 @@ final class DictModel: ObservableObject {
         CandidateSort(rawValue: UserDefaults.standard.string(forKey: "candidateSort") ?? "") ?? .standard
     }
 
+    // MARK: - Query variants (表記ゆれ吸収)
+
+    /// Alternative spellings of a query, tried only when the exact query returns nothing:
+    /// NFKC (full/half width), lower-case, hiragana↔katakana, spaces removed.
+    nonisolated static func queryVariants(_ q: String) -> [String] {
+        var out: [String] = []
+        func add(_ s: String) {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty && !out.contains(t) { out.append(t) }
+        }
+        add(q)
+        let nfkc = q.precomposedStringWithCompatibilityMapping
+        add(nfkc)
+        add(nfkc.lowercased())
+        add(Self.toKatakana(nfkc))
+        add(Self.toHiragana(nfkc))
+        add(nfkc.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "　", with: ""))
+        return out
+    }
+
+    nonisolated static func toKatakana(_ s: String) -> String {
+        let scalars = s.unicodeScalars.map { sc -> UnicodeScalar in
+            if (0x3041...0x3096).contains(sc.value), let n = UnicodeScalar(sc.value + 0x60) { return n }
+            return sc
+        }
+        return String(String.UnicodeScalarView(scalars))
+    }
+
+    nonisolated static func toHiragana(_ s: String) -> String {
+        let scalars = s.unicodeScalars.map { sc -> UnicodeScalar in
+            if (0x30A1...0x30F6).contains(sc.value), let n = UnicodeScalar(sc.value - 0x60) { return n }
+            return sc
+        }
+        return String(String.UnicodeScalarView(scalars))
+    }
+
     private func setHits(_ newHits: [Hit]) {
         lastHits = newHits
         hits = newHits
@@ -532,7 +568,13 @@ final class DictModel: ObservableObject {
         guard let h = book_open(path) else { setHits([]); status = "開けません: \(path)"; SearchHistoryStore.shared.setCount(0, for: q); return }
         defer { book_close(h) }
         guard book_select(h, Int32(subbookIndex)) == 0 else { setHits([]); SearchHistoryStore.shared.setCount(0, for: q); return }
-        let n = book_search(h, Int32(method), q, 30)
+        var n = book_search(h, Int32(method), q, 30)
+        if n <= 0 {
+            for v in Self.queryVariants(q).dropFirst() {
+                n = book_search(h, Int32(method), v, 30)
+                if n > 0 { break }
+            }
+        }
         var out: [Hit] = []
         if n > 0 {
             for i in 0..<Int(n) {
@@ -912,6 +954,16 @@ final class DictModel: ObservableObject {
     }
 
     nonisolated static func searchMDictFile(path: String, query: String, method: Int32, limit: Int32, title: String) -> [Hit] {
+        let primary = searchMDictFileOnce(path: path, query: query, method: method, limit: limit, title: title)
+        if !primary.isEmpty { return primary }
+        for v in queryVariants(query).dropFirst() {
+            let r = searchMDictFileOnce(path: path, query: v, method: method, limit: limit, title: title)
+            if !r.isEmpty { return r }
+        }
+        return primary
+    }
+
+    nonisolated private static func searchMDictFileOnce(path: String, query: String, method: Int32, limit: Int32, title: String) -> [Hit] {
         var buf = [CChar](repeating: 0, count: 4 << 20)
         let n = buf.withUnsafeMutableBufferPointer { p in
             mdict_search_c(path, query, method, limit, p.baseAddress, Int32(p.count))
@@ -928,6 +980,16 @@ final class DictModel: ObservableObject {
     }
 
     nonisolated static func searchAllBooks(dicts: [DictInfo], query q: String, method: Int32) -> AllSearchResult {
+        let primary = searchAllBooksPass(dicts: dicts, query: q, method: method)
+        if !primary.hits.isEmpty { return primary }
+        for v in queryVariants(q).dropFirst() {
+            let r = searchAllBooksPass(dicts: dicts, query: v, method: method)
+            if !r.hits.isEmpty { return r }
+        }
+        return primary
+    }
+
+    nonisolated private static func searchAllBooksPass(dicts: [DictInfo], query q: String, method: Int32) -> AllSearchResult {
         let maxTotal = 300
         let perBook = 30
         var out: [Hit] = []

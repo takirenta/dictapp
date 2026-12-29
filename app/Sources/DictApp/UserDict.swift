@@ -115,6 +115,16 @@ enum UserDict {
     }
 
     nonisolated static func search(path: String, query: String, method: Int32, limit: Int, title: String) -> [Hit] {
+        let primary = searchOnce(path: path, query: query, method: method, limit: limit, title: title)
+        if !primary.isEmpty { return primary }
+        for v in DictModel.queryVariants(query).dropFirst() {
+            let r = searchOnce(path: path, query: v, method: method, limit: limit, title: title)
+            if !r.isEmpty { return r }
+        }
+        return primary
+    }
+
+    nonisolated private static func searchOnce(path: String, query: String, method: Int32, limit: Int, title: String) -> [Hit] {
         guard let loaded = load(path: path) else { return [] }
         var out: [Hit] = []
         for e in loaded.entries {
