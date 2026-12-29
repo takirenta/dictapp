@@ -618,8 +618,7 @@ final class DictModel: ObservableObject {
         }
         Self.ebLock.lock()
         defer { Self.ebLock.unlock() }
-        guard let h = book_open(path) else { setHits([]); status = "開けません: \(path)"; SearchHistoryStore.shared.setCount(0, for: q); return }
-        defer { book_close(h) }
+        guard let h = BookHandleCache.shared.get(path) else { setHits([]); status = "開けません: \(path)"; SearchHistoryStore.shared.setCount(0, for: q); return }
         guard book_select(h, Int32(subbookIndex)) == 0 else { setHits([]); SearchHistoryStore.shared.setCount(0, for: q); return }
         let methods: [Int32] = method == 5 ? Self.autoMethods : [Int32(method)]
         var out: [Hit] = []
@@ -648,7 +647,7 @@ final class DictModel: ObservableObject {
                 let raw = Self.stripLeadingHeading(String(cString: tb), heading: heading)
                 let body = Self.expandStubBody(raw, heading: heading, bookPath: path)
                 out.append(Hit(heading: heading,
-                               segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: title)),
+                               segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: title), cacheKey: title),
                                dictTitle: title))
             }
         }
@@ -891,47 +890,38 @@ final class DictModel: ObservableObject {
     }
 
     /// Index of the `]]` that closes a marker opened just before `from`, honoring nested `[[...]]`.
-    nonisolated static func markerClose(_ s: Substring, from: Substring.Index) -> Substring.Index? {
-        var idx = from
-        var depth = 1
-        while idx < s.endIndex {
-            if s[idx...].hasPrefix("[[") { depth += 1; idx = s.index(idx, offsetBy: 2); continue }
-            if s[idx...].hasPrefix("]]") {
-                depth -= 1
-                if depth == 0 { return idx }
-                idx = s.index(idx, offsetBy: 2); continue
-            }
-            idx = s.index(after: idx)
-        }
-        return nil
-    }
-
     /// Drop `[[G:...]]` / `[[I:...]]` markers and unwrap `[[R:...]]` (recursively), keeping only text.
+    /// Single pass: reference-heavy entries (e.g. 新辞林の漢字項目) carry 1000+ markers.
     nonisolated static func plainFromMarkers(_ text: String) -> String {
         var out = ""
-        var rest = text[...]
-        while true {
-            let g = rest.range(of: "[[G:")
-            let i = rest.range(of: "[[I:")
-            let r = rest.range(of: "[[R:")
-            let next: (Range<String.Index>, Bool)?
-            let candidates: [(Range<String.Index>, Bool)] = [
-                g.map { ($0, true) },
-                i.map { ($0, true) },
-                r.map { ($0, false) }
-            ].compactMap { $0 }
-            next = candidates.min { $0.0.lowerBound < $1.0.lowerBound }
-            guard let (start, isGaiji) = next,
-                  let closeStart = markerClose(rest, from: start.upperBound) else {
-                out += rest
-                break
+        var i = text.startIndex
+        var runStart = i
+        let end = text.endIndex
+        while i < end {
+            if text[i] == "[" {
+                let rest = text[i...]
+                if rest.hasPrefix("[[G:") || rest.hasPrefix("[[I:") {
+                    let contentStart = text.index(i, offsetBy: 4)
+                    if let close = text.range(of: "]]", range: contentStart..<end)?.lowerBound {
+                        if runStart < i { out += text[runStart..<i] }
+                        i = text.index(close, offsetBy: 2)
+                        runStart = i
+                        continue
+                    }
+                } else if rest.hasPrefix("[[R:") {
+                    let contentStart = text.index(i, offsetBy: 4)
+                    if let close = markerCloseIndex(text, from: contentStart) {
+                        if runStart < i { out += text[runStart..<i] }
+                        out += plainFromMarkers(String(text[contentStart..<close]))
+                        i = text.index(close, offsetBy: 2)
+                        runStart = i
+                        continue
+                    }
+                }
             }
-            out += rest[rest.startIndex..<start.lowerBound]
-            if !isGaiji {
-                out += plainFromMarkers(String(rest[start.upperBound..<closeStart]))
-            }
-            rest = rest[rest.index(closeStart, offsetBy: 2)...]
+            i = text.index(after: i)
         }
+        if runStart < end { out += text[runStart..<end] }
         return stripSMC(out)
     }
 
@@ -994,24 +984,17 @@ final class DictModel: ObservableObject {
         let text = String(cString: buf)
         ebLock.lock()
         defer { ebLock.unlock() }
-        let h = book_open(bookPath)
-        defer { if let h { book_close(h) } }
-        if let h { _ = book_select(h, 0) }
+        guard let h = BookHandleCache.shared.get(bookPath) else { return [] }
+        _ = book_select(h, 0)
         var out: [Hit] = []
         for line in text.split(separator: "\n") {
             let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 2 else { continue }
             let heading = stripGaijiMarkers(parts[0])
-            let segs: [Segment]
-            if let h {
-                var parsed = segments(from: parts[1], book: h, gaiji: GaijiMaps.narrow(forTitle: title))
-                if let first = parsed.first, case .text(let t) = first,
-                   t.trimmingCharacters(in: .whitespacesAndNewlines) == heading {
-                    parsed.removeFirst()
-                }
-                segs = parsed
-            } else {
-                segs = [.text(stripLeadingHeading(stripGaijiMarkers(parts[1]), heading: heading))]
+            var segs = segments(from: parts[1], book: h, gaiji: GaijiMaps.narrow(forTitle: title), cacheKey: title)
+            if let first = segs.first, case .text(let t) = first,
+               t.trimmingCharacters(in: .whitespacesAndNewlines) == heading {
+                segs.removeFirst()
             }
             out.append(Hit(
                 heading: heading,
@@ -1087,8 +1070,7 @@ final class DictModel: ObservableObject {
             do {
                 ebLock.lock()
                 defer { ebLock.unlock() }
-                guard let h = book_open(d.path) else { continue }
-                defer { book_close(h) }
+                guard let h = BookHandleCache.shared.get(d.path) else { continue }
                 let subCount = max(Int(book_subbook_count(h)), 1)
                 for sb in 0..<subCount {
                     if added >= perBook || out.count >= maxTotal { break }
@@ -1126,7 +1108,7 @@ final class DictModel: ObservableObject {
                             let rawBody = Self.stripLeadingHeading(String(cString: tb), heading: heading)
                             let body = Self.expandStubBody(rawBody, heading: heading, bookPath: d.path)
                             out.append(Hit(heading: heading,
-                                           segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: dictTitle)),
+                                           segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: dictTitle), cacheKey: dictTitle),
                                            dictTitle: dictTitle))
                             added += 1
                         }
@@ -1219,53 +1201,109 @@ final class DictModel: ObservableObject {
         return seg.isEmpty ? body : seg
     }
 
-    /// Split libeb text into plain text, references, and gaiji images.
-    /// Markers: [[G:<wide>:<code>]] and [[R:...]].
-    nonisolated static func segments(from text: String, book: UnsafeMutableRawPointer, gaiji: [Int: String]? = nil) -> [Segment] {
-        var out: [Segment] = []
-        var rest = text[...]
-        while true {
-            let g = rest.range(of: "[[G:")
-            let r = rest.range(of: "[[R:")
-            let next: (Range<String.Index>, Bool)?
-            switch (g, r) {
-            case (let g?, let r?): next = g.lowerBound <= r.lowerBound ? (g, true) : (r, false)
-            case (let g?, nil): next = (g, true)
-            case (nil, let r?): next = (r, false)
-            case (nil, nil): next = nil
+    /// Legacy Substring-based close finder (kept for tests); scanning is linear per call but callers
+    /// inside loops should use `markerCloseIndex` with a single pass instead.
+    nonisolated static func markerClose(_ s: Substring, from: Substring.Index) -> Substring.Index? {
+        var idx = from
+        var depth = 1
+        while idx < s.endIndex {
+            if s[idx] == "[", s.index(after: idx) < s.endIndex, s[s.index(after: idx)] == "[" {
+                depth += 1
+                idx = s.index(idx, offsetBy: 2)
+                continue
             }
-            guard let (start, isGaiji) = next,
-                  let endStart = markerClose(rest, from: start.upperBound) else {
-                if rest.startIndex < rest.endIndex {
-                    out.append(.text(String(rest)))
-                }
-                break
+            if s[idx] == "]", s.index(after: idx) < s.endIndex, s[s.index(after: idx)] == "]" {
+                depth -= 1
+                if depth == 0 { return idx }
+                idx = s.index(idx, offsetBy: 2)
+                continue
             }
-            if start.lowerBound > rest.startIndex {
-                out.append(.text(String(rest[rest.startIndex..<start.lowerBound])))
-            }
-            let payload = rest[start.upperBound..<endStart]
-            if isGaiji {
-                let parts = payload.split(separator: ":")
-                if parts.count == 2, let wide = Int32(parts[0]), let code = Int32(parts[1]) {
-                    if wide == 0, let gaiji, let mapped = gaiji[Int(code)] {
-                        out.append(.text(mapped))
-                        rest = rest[rest.index(endStart, offsetBy: 2)...]
-                        continue
-                    }
-                    var buf = [CChar](repeating: 0, count: 32768)
-                    let n = buf.withUnsafeMutableBufferPointer { p in
-                        gaiji_png(book, wide, code, p.baseAddress, Int32(p.count))
-                    }
-                    if n > 0 {
-                        out.append(.image(Data(bytes: buf, count: Int(n))))
-                    }
-                }
-            } else {
-                out.append(.ref(plainFromMarkers(String(payload))))
-            }
-            rest = rest[rest.index(endStart, offsetBy: 2)...]
+            idx = s.index(after: idx)
         }
+        return nil
+    }
+
+    /// Index of the first `]` of the `]]` closing an open marker whose content starts at `from`
+    /// (nested `[[...]]` pairs are skipped). Linear in the marker span.
+    nonisolated static func markerCloseIndex(_ text: String, from: String.Index) -> String.Index? {
+        var idx = from
+        var depth = 1
+        let end = text.endIndex
+        while idx < end {
+            let c = text[idx]
+            if c == "[" {
+                let n = text.index(after: idx)
+                if n < end, text[n] == "[" {
+                    depth += 1
+                    idx = text.index(after: n)
+                    continue
+                }
+            } else if c == "]" {
+                let n = text.index(after: idx)
+                if n < end, text[n] == "]" {
+                    depth -= 1
+                    if depth == 0 { return idx }
+                    idx = text.index(after: n)
+                    continue
+                }
+            }
+            idx = text.index(after: idx)
+        }
+        return nil
+    }
+
+    /// Split libeb text into plain text, references, and gaiji images.
+    /// Markers: [[G:<wide>:<code>]] and [[R:...]]. Single pass over the text.
+    nonisolated static func segments(from text: String, book: UnsafeMutableRawPointer, gaiji: [Int: String]? = nil, cacheKey: String = "") -> [Segment] {
+        var out: [Segment] = []
+        var i = text.startIndex
+        var runStart = i
+        let end = text.endIndex
+        while i < end {
+            if text[i] == "[" {
+                let rest = text[i...]
+                if rest.hasPrefix("[[G:") || rest.hasPrefix("[[R:") {
+                    let isG = rest.hasPrefix("[[G:")
+                    let contentStart = text.index(i, offsetBy: 4)
+                    let closeOpt = isG
+                        ? text.range(of: "]]", range: contentStart..<end)?.lowerBound
+                        : markerCloseIndex(text, from: contentStart)
+                    guard let close = closeOpt else { break }   // unclosed: leave the rest as text
+                    if runStart < i { out.append(.text(String(text[runStart..<i]))) }
+                    let payload = text[contentStart..<close]
+                    if isG {
+                        let parts = payload.split(separator: ":")
+                        if parts.count == 2, let wide = Int32(parts[0]), let code = Int32(parts[1]) {
+                            if wide == 0, let gaiji, let mapped = gaiji[Int(code)] {
+                                out.append(.text(mapped))
+                            } else {
+                                let key = "\(cacheKey)|\(wide)|\(code)"
+                                if !cacheKey.isEmpty, let cached = GaijiCache.shared.data(key: key) {
+                                    out.append(.image(cached))
+                                } else {
+                                    var buf = [CChar](repeating: 0, count: 32768)
+                                    let n = buf.withUnsafeMutableBufferPointer { p in
+                                        gaiji_png(book, wide, code, p.baseAddress, Int32(p.count))
+                                    }
+                                    if n > 0 {
+                                        let png = Data(bytes: buf, count: Int(n))
+                                        if !cacheKey.isEmpty { GaijiCache.shared.store(key: key, png) }
+                                        out.append(.image(png))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        out.append(.ref(plainFromMarkers(String(payload))))
+                    }
+                    i = text.index(close, offsetBy: 2)
+                    runStart = i
+                    continue
+                }
+            }
+            i = text.index(after: i)
+        }
+        if runStart < end { out.append(.text(String(text[runStart..<end]))) }
         return out
     }
 }
