@@ -1,0 +1,43 @@
+# Task: heading normalization — handle [] （） and reading-prefix headings
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/NoteWriter.swift` and
+`app/Tests/DictAppTests/DictAppTests.swift`. Do NOT touch other files.
+
+## Context
+- `NoteWriter.normalizedHeading(_:)` (grouping key) only understands `【…】`; `displayHeading(_:)` prefers the kanji
+  form only for `【…】`. Real headings from the dictionaries look like:
+  - `しゃ‐ぜつ【謝絶】` (kana first, kanji in 【】) → 謝絶
+  - `しゃぜつ[謝絶]` (ジーニアス英和) → currently the whole string is used → a kana candidate appears
+  - `しゃぜつ　（謝絶）` (類義語使い分け辞典) → same problem
+  - `shazetsu謝絶` / `shazetsusuru謝絶する` (三修社 和英) → reading prefix glued to the kanji
+  - `石母田正【いしもだしょう】` (kanji first, kana in brackets) → 石母田正
+  - `アジア【Asia】` → Asia
+- `displayHeading(_:)`, `isKanaOnly(_:)`, `hasKanji(_:)`, `cleanHeading(_:)` already exist in NoteWriter.
+
+## Requirements
+1. Add a private helper (e.g. `coreWord(_ s: String) -> String`) and make BOTH `normalizedHeading` and
+   `displayHeading` return `coreWord(cleanHeading(h))`:
+   - Bracket step: look for the first bracket pair among
+     `【】 ［］ [] （） () 〔〕 《》 〈〉 ＜＞ <> ｛｝ {}` (open before its close).
+     Let `inside`, `outside` (text before + after, trimmed).
+     - if `hasKanji(inside)` and NOT `hasKanji(outside)` → inside
+     - if NOT `hasKanji(inside)` and `hasKanji(outside)` → outside
+     - else → inside (fallback: keep the current 【】 behaviour)
+   - No-bracket step (or after the bracket step): if the result still has kanji and starts with a run of
+     kana (hiragana/katakana/ー) / ASCII letters / digits / spaces / `・` `-` `‐` `—` before the first kanji →
+     drop that leading run (so `shazetsu謝絶` → `謝絶`, `しゃぜつ謝絶` → `謝絶`).
+     Do NOT touch trailing kana (`謝絶する` stays `謝絶する`).
+   - Keep returning the trimmed string; when there are no kanji at all, return as before.
+2. Do not change `cleanHeading`, `reading(for:)`, `plainBody`.
+3. Tests: add cases to `app/Tests/DictAppTests/DictAppTests.swift`:
+   - normalizedHeading: `しゃぜつ[謝絶]` → `謝絶`, `しゃぜつ　（謝絶）` → `謝絶`, `shazetsu謝絶` → `謝絶`,
+     `しゃ‐ぜつ【謝絶】` → `謝絶`, `謝絶する` → `謝絶する`, `民主` → `民主`
+   - displayHeading: `石母田正【いしもだしょう】` → `石母田正`, `アジア【Asia】` → `Asia`, `しゃぜつ[謝絶]` → `謝絶`
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test    # all pass
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: heading normalisation handles [] （） brackets and reading prefixes"`.
+Report: test tail, commit hash, deviations.

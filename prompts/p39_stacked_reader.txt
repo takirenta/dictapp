@@ -1,0 +1,59 @@
+# Task: reader = one scroll with EVERY dictionary's entry stacked (no dict switching UI)
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/ContentView.swift` and
+`app/Sources/DictApp/Components.swift`. Do NOT touch other files.
+
+## Context
+- `ContentView.readerContent(_ candidate: Candidate, _ hit: Hit, palette p: DSPalette)` (~line 995) renders ONE hit:
+  header `HStack { backButton; dictMenuButton; Spacer }` → `subbookRow` → kicker → heading → body (`renderedText` with
+  `.textSelection(.enabled)`) → `referenceRow(referenceTerms(hit))` → backlinks row → `actionRow(hit)`.
+  Call site ~line 1215: `else if let candidate = currentCandidate, let hit = currentHit { readerContent(candidate, hit, palette: p) }`.
+- `dictMenuButton(_:_:palette:)` (~843) + `@State showDictMenu` implement the per-candidate dict dropdown (added in v1.7).
+- `subbookRow(palette:)` (~806) shows the subbook menu of the toolbar-selected dict.
+- `handleKey` (~176): arrow keys call `moveDict(-1/+1)` (←→) and `⌘1..9` sets `selectedDict`; the hint line at
+  `Text("↑↓ 候補 ・ ←→ 辞書 ・ ⌘C コピー ・ ⌘D お気に入り")` (~621).
+- `model.backlinks` is loaded by `.task(id:)` at the end of readerContent with `model.loadBacklinks(for: NoteWriter.normalizedHeading(hit.heading))`.
+- `renderedText(_:query:highlight:base:)`, `referenceTerms(_:)`, `referenceRow(_:palette:)`, `actionRow(_:palette:)`,
+  `backButton(_:)` are existing helpers in ContentView.
+
+## Requirements
+
+### 1. readerContent shows all hits stacked
+- Change signature to `readerContent(_ candidate: Candidate, palette p: DSPalette)` and the call site accordingly
+  (`else if let candidate = currentCandidate { readerContent(candidate, palette: p) }`).
+- Inside: `ScrollView { LazyVStack(alignment: .leading, spacing: 0) { ... } }`:
+  - First row: `HStack { if !navStack.isEmpty { backButton(p) }; Spacer() }` (drop `dictMenuButton`/`subbookRow`/
+    uppercase kicker from the reader).
+  - `ForEach(Array(candidate.hits.enumerated()), id: \.element.id)` → per hit block:
+    - `Text(hit.dictTitle)` — caption 11 semibold, `p.accent`, tracking like the old kicker.
+    - heading: `Text(highlighted(cleanHeading(hit.heading), query: …, base: p.text, highlight: p.accent))` — same font as
+      before (DS.large bold) + `.textSelection(.enabled)` + `.fixedSize(horizontal: false, vertical: true)`.
+    - body: existing `renderedText(hit.segments, query:, highlight: p.accent, base: p.text)` with the same font/lineSpacing
+      maths as now + `.textSelection(.enabled)` + `.fixedSize(horizontal: false, vertical: true)`.
+    - `let refs = referenceTerms(hit); if !refs.isEmpty { referenceRow(refs, palette: p).padding(.top, DS.sp12) }`
+    - between blocks (except after the last): `Rectangle().fill(p.hairline).frame(height: 1).padding(.vertical, DS.sp24)`.
+  - After the blocks: the existing backlinks row (unchanged UI), then `if let first = candidate.hits.first { actionRow(first, palette: p) }`.
+  - Keep the outer paddings/frame (`maxWidth: 660` etc.) and `.background(p.surface)`.
+  - `.task(id: candidate.heading)` → `model.loadBacklinks(for: candidate.heading)` (candidate.heading is already the
+    normalised word).
+- Remove the now-unused `dictMenuButton` and `@State private var showDictMenu` (and any popover list rows that existed only
+  for it). Leave `subbookRow` + `selectedDict` state in place only if something else still uses them; otherwise remove
+  `subbookRow` too (check usages first).
+
+### 2. Keyboard/hint cleanup
+- In `handleKey`: remove the ←→ (`moveDict`) and `⌘1..9` dictionary-switch branches (and delete `moveDict` if unused).
+  Keep ↑↓ (`moveCandidate`), ⌘C, ⌘D, ⌘+, ⌘-, ⌘0, ⌘⇧C, ⌘⇧N, ⌘[ (back).
+- Update the hint text to `↑↓ 候補 ・ ⌘C コピー ・ ⌘D お気に入り`.
+- `currentHit` keeps working (selectedDict is nil → hits.first) — make sure it returns `candidate.hits.first` when
+  `selectedDict` is nil or no longer matches.
+
+### 3. Components
+- Remove `DictChipView` if it is unused after this change (it was removed in v1.7 already if gone — check).
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test    # 10 passing
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: reader stacks every dictionary entry in one scroll (no dict switcher)"`.
+Report: diff stat, build tail, test tail, commit hash, deviations.

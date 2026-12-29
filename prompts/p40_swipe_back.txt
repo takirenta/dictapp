@@ -1,0 +1,39 @@
+# Task: Safari-style swipe-back gesture (two-finger horizontal scroll → goBack)
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/Components.swift` and
+`app/Sources/DictApp/ContentView.swift`. Do NOT touch other files.
+
+## Context
+- `Components.swift` has `KeyMonitorView: NSViewRepresentable { let onKeyDown: (NSEvent) -> Bool }` and
+  `KeyMonitorNSView` which installs `NSEvent.addLocalMonitorForEvents(matching: .keyDown)` and calls `onKeyDown`
+  (returning nil when handled). It's attached in ContentView via
+  `KeyMonitorView(onKeyDown: { event in handleKey(event) })` (~line 1263).
+- `ContentView` has `goBack()` (v1.7 nav stack) that pops the last NavSnapshot and restores the previous search.
+- Events with `phase` (`.began`, `.changed`, `.ended`, `.cancelled`) and `hasPreciseScrollingDeltas == true` are trackpad
+  scroll gestures; `scrollingDeltaX` is horizontal movement (already adjusted for the user's natural-scrolling setting).
+
+## Requirements
+1. `KeyMonitorView`: add `var onScroll: ((NSEvent) -> Bool)? = nil` and `onScroll` on `KeyMonitorNSView`; install the local
+   monitor for `[.keyDown, .scrollWheel]`; for `.scrollWheel` call `onScroll?(event)` and return `nil` only if it returns
+   true (otherwise pass the event through unchanged).
+2. `ContentView`:
+   - `@State private var swipeAccumX: CGFloat = 0`, `@State private var swipeFired = false`.
+   - `private func handleScroll(_ event: NSEvent) -> Bool`:
+     - `guard event.hasPreciseScrollingDeltas else { return false }`
+     - `.began` → reset accum/fired.
+     - `.changed` / `.began` → `swipeAccumX += event.scrollingDeltaX`; if `abs(swipeAccumX) > 110`,
+       `abs(swipeAccumX) > abs(event.scrollingDeltaY) * 2` and `!swipeFired` and `!navStack.isEmpty` →
+       `swipeFired = true`; if `swipeAccumX > 0` (finger swipe to the right) → `_ = goBack()`.
+       Return false always (do not swallow scrolling).
+     - `.ended` / `.cancelled` → reset accum.
+   - Attach the monitor: `KeyMonitorView(onKeyDown: { handleKey($0) }, onScroll: { handleScroll($0) })`.
+   - `goBack()` currently returns Void — leave its signature; call it directly.
+3. Do not break existing key handling.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test    # 11 passing
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: two-finger swipe right = back (Safari-like)"`.
+Report: diff stat, build tail, commit hash, deviations (esp. the sign convention you used).
