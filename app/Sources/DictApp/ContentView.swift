@@ -475,7 +475,7 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(width: 190)
-            chipToggle("全辞書", isOn: $model.searchAll, disabled: model.fullText, palette: p)
+            chipToggle("全辞書", isOn: $model.searchAll, palette: p)
                 .fixedSize(horizontal: true, vertical: false)
             chipToggle("全文", isOn: $model.fullText, palette: p)
                 .fixedSize(horizontal: true, vertical: false)

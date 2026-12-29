@@ -257,6 +257,10 @@ final class DictModel: ObservableObject {
         SearchHistoryStore.shared.record(q)
         let t0 = Date()
         if fullText {
+            if searchAll {
+                searchAllFullText(query: q)
+                return
+            }
             guard let path = selected else { setHits([]); status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
             if path.hasSuffix(".mdx") {
                 setHits([])
@@ -357,6 +361,49 @@ final class DictModel: ObservableObject {
             subbookSuffix = ""
         }
         status = "\(out.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)\(subbookSuffix)"
+    }
+
+    /// Full-text search across every EPWING dictionary with an existing index.
+    private func searchAllFullText(query q: String) {
+        let gen = searchGeneration
+        let t0 = Date()
+        let candidates = dicts.filter {
+            !$0.isMDict && FileManager.default.fileExists(atPath: Self.fullTextIndexURL(for: $0.path).path)
+        }
+        guard !candidates.isEmpty else {
+            setHits([])
+            status = "全文索引がありません（設定 → 検索 から作成）"
+            SearchHistoryStore.shared.setCount(0, for: q)
+            return
+        }
+        let work = Task.detached(priority: .userInitiated) {
+            Self.searchAllFullTextSync(dicts: candidates, query: q)
+        }
+        Task { @MainActor [weak self] in
+            let result = await work.value
+            guard let self, self.searchGeneration == gen else { return }
+            self.setHits(result.hits)
+            SearchHistoryStore.shared.setCount(result.hits.count, for: q)
+            self.status = "\(result.hits.count) 件 / \(result.booksWithHits) 冊 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒（全文）"
+        }
+    }
+
+    /// Search all candidate dictionaries' full-text indexes (8 hits/book, 300 total).
+    nonisolated static func searchAllFullTextSync(dicts: [DictInfo], query q: String) -> AllSearchResult {
+        let maxTotal = 300
+        let perBook: Int32 = 8
+        var out: [Hit] = []
+        var booksWithHits = 0
+        for d in dicts {
+            if out.count >= maxTotal { break }
+            let dbPath = fullTextIndexURL(for: d.path).path
+            let hits = searchFullText(dbPath: dbPath, query: q, limit: perBook, title: d.title)
+            if !hits.isEmpty {
+                out.append(contentsOf: hits.prefix(maxTotal - out.count))
+                booksWithHits += 1
+            }
+        }
+        return AllSearchResult(hits: out, booksWithHits: booksWithHits)
     }
 
     /// Build full-text indexes for every EPWING dictionary that doesn't have one yet.
