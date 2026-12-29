@@ -514,17 +514,34 @@ final class DictModel: ObservableObject {
     private func searchAllFullText(query q: String) {
         let gen = searchGeneration
         let t0 = Date()
-        let candidates = dicts.filter {
+        let indexed = dicts.filter {
             !$0.isMDict && FileManager.default.fileExists(atPath: Self.fullTextIndexURL(for: $0.path).path)
         }
-        guard !candidates.isEmpty else {
+        // MDict and dictionaries without an FTS index still take part via heading search,
+        // so turning 全文 on never loses the heading-only hits.
+        let headingOnly = dicts.filter { d in
+            d.isMDict || !FileManager.default.fileExists(atPath: Self.fullTextIndexURL(for: d.path).path)
+        }
+        guard !dicts.isEmpty else {
             setHits([])
             status = "全文索引がありません（設定 → 検索 から作成）"
             SearchHistoryStore.shared.setCount(0, for: q)
             return
         }
-        let work = Task.detached(priority: .userInitiated) {
-            Self.searchAllFullTextSync(dicts: candidates, query: q)
+        let work = Task.detached(priority: .userInitiated) { () -> AllSearchResult in
+            var hits: [Hit] = []
+            var books = 0
+            if !indexed.isEmpty {
+                let r = Self.searchAllFullTextSync(dicts: indexed, query: q)
+                hits = r.hits
+                books = r.booksWithHits
+            }
+            if !headingOnly.isEmpty, hits.count < 300 {
+                let r = Self.searchAllBooks(dicts: headingOnly, query: q, method: 0)
+                hits.append(contentsOf: r.hits.prefix(300 - hits.count))
+                books += r.booksWithHits
+            }
+            return AllSearchResult(hits: hits, booksWithHits: books)
         }
         Task { @MainActor [weak self] in
             let result = await work.value

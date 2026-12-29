@@ -291,7 +291,7 @@ pub fn ft_search(db_path: &str, query: &str, limit: i32) -> Result<Vec<(String, 
         let mut stmt = conn
             .prepare(
                 "SELECT heading, body FROM entries
-                 WHERE body LIKE '%'||?1||'%' LIMIT ?2",
+                 WHERE heading LIKE '%'||?1||'%' OR body LIKE '%'||?1||'%' LIMIT ?2",
             )
             .map_err(|e| format!("prepare: {e}"))?;
         let rows = stmt
