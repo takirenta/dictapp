@@ -628,4 +628,50 @@ mod tests {
         assert!(text.contains("A[[I:"));
         assert!(text.contains("B[[I:"));
     }
+
+    #[test]
+    fn html_to_text_japanese_br_and_nested_tags() {
+        let text = html_to_text("<b>民主</b>主義<br>テスト");
+        assert!(text.contains("民主主義\nテスト"), "{text}");
+    }
+
+    #[test]
+    fn html_to_text_decodes_entities() {
+        assert_eq!(html_to_text("A &amp; B"), "A & B");
+        assert_eq!(html_to_text("&#1234;"), "\u{4d2}");
+        assert_eq!(html_to_text("&lt;tag&gt;"), "<tag>");
+    }
+
+    #[test]
+    fn html_to_text_img_script_and_nesting() {
+        let text = html_to_text(
+            "<div><p>第一<b> 太字 <i>斜体</i></b></p>\
+             <script>var secret = 42;</script>\
+             <style>.hidden { color: red; }</style>\
+             <p><img src=\"abc.png\"></p></div>",
+        );
+        assert!(text.contains("第一 太字 斜体"), "{text}");
+        assert!(text.contains("[[I:abc.png]]"), "{text}");
+        assert!(!text.contains("secret"), "{text}");
+        assert!(!text.contains("hidden"), "{text}");
+        assert!(text.contains("\n"), "{text}");
+        assert!(!text.contains("  \n"), "{text}");
+    }
+
+    #[test]
+    fn html_to_text_div_newlines() {
+        assert_eq!(html_to_text("<div>one</div><div>two</div>"), "one\ntwo");
+        assert_eq!(
+            html_to_text("<div><span>alpha</span></div><div><b>beta</b></div>"),
+            "alpha\nbeta"
+        );
+    }
+
+    #[test]
+    fn html_to_text_edge_cases() {
+        assert_eq!(html_to_text(""), "");
+        assert_eq!(html_to_text("no tags at all"), "no tags at all");
+        assert_eq!(html_to_text("  <b>plain</b>  "), "plain");
+        assert_eq!(html_to_text("a < b"), "a < b");
+    }
 }

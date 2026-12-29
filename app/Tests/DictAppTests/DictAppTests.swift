@@ -1,0 +1,97 @@
+import XCTest
+import SwiftUI
+@testable import DictApp
+
+final class DictAppTests: XCTestCase {
+    // MARK: - Marker helpers
+
+    func testMarkerCloseHandlesNestedMarkers() {
+        let s = "[[R:[[G:1:46677]]みん‐しゅ【民主】]]tail"[...]
+        let open = s.index(s.startIndex, offsetBy: 4) // just after "[[R:"
+        let close = DictModel.markerClose(s, from: open)
+        XCTAssertNotNil(close)
+        if let close {
+            XCTAssertEqual(String(s[open..<close]), "[[G:1:46677]]みん‐しゅ【民主】")
+            XCTAssertEqual(String(s[close...]), "]]tail")
+        }
+    }
+
+    func testPlainFromMarkersUnwrapsNestedRuby() {
+        let input = "[[R:[[G:1:46677]]みん‐しゅ【民主】]]"
+        XCTAssertEqual(DictModel.plainFromMarkers(input), "みん‐しゅ【民主】")
+    }
+
+    func testPlainFromMarkersDropsImageAndGaiji() {
+        let input = "前[[I:abc.png]]中[[G:0:123]]後"
+        XCTAssertEqual(DictModel.plainFromMarkers(input), "前中後")
+        XCTAssertEqual(DictModel.stripGaijiMarkers(input), "前中後")
+        XCTAssertEqual(
+            DictModel.stripGaijiMarkers("[[R:[[G:1:46677]]みん‐しゅ【民主】]]"),
+            "みん‐しゅ【民主】"
+        )
+    }
+
+    // MARK: - Hashing / paths
+
+    func testFnv1a64KnownVector() {
+        XCTAssertEqual(DictModel.fnv1a64("a"), 0xaf63dc4c8601ec8c)
+        XCTAssertEqual(DictModel.fnv1a64(""), 0xcbf29ce484222325)
+    }
+
+    func testFullTextIndexURLName() {
+        let url = DictModel.fullTextIndexURL(for: "/x/y")
+        let name = url.lastPathComponent
+        XCTAssertTrue(name.hasSuffix(".sqlite"), name)
+        let stem = String(name.dropLast(".sqlite".count))
+        XCTAssertEqual(stem.count, 16, name)
+        let hex = CharacterSet(charactersIn: "0123456789abcdef")
+        XCTAssertTrue(stem.unicodeScalars.allSatisfy { hex.contains($0) }, name)
+        XCTAssertEqual(stem, String(format: "%016llx", DictModel.fnv1a64("/x/y")))
+    }
+
+    // MARK: - Note templates
+
+    func testNoteTemplateExpandsHeadingAndLink() {
+        let hit = Hit(
+            heading: "民主【みんしゅ】",
+            segments: [.text("[[G:0:123]]みんしゅ")],
+            dictTitle: "テスト辞典"
+        )
+        let template = "# {{見出し}}\n関連: {{リンク}}\n## {{辞書}}\n{{本文}}"
+        let expanded = NoteTemplate.expand(template, hit: hit)
+        XCTAssertEqual(
+            expanded,
+            "# みんしゅ\n関連: [[みんしゅ]]\n## テスト辞典\nみんしゅ"
+        )
+    }
+
+    func testNoteTemplateExpandsGenericTokens() {
+        let hit = Hit(heading: "語彙", segments: [.text("本文")], dictTitle: "辞書")
+        let expanded = NoteTemplate.expand("{{見出し}}|{{リンク}}|{{辞書}}|{{本文}}", hit: hit)
+        XCTAssertEqual(expanded, "語彙|[[語彙]]|辞書|本文")
+    }
+
+    // MARK: - Highlighting
+
+    func testHighlightedPreservesTextAndHasBackgroundRun() {
+        let text = "これは民主主義のテストです"
+        let result = highlighted(text, query: "民主", base: .primary, highlight: .yellow)
+        XCTAssertEqual(String(result.characters), text)
+        let runs = Array(result.runs)
+        XCTAssertFalse(runs.isEmpty)
+        let highlightedRuns = runs.filter { run in
+            run.backgroundColor != nil
+        }
+        XCTAssertFalse(highlightedRuns.isEmpty)
+        // The highlighted run(s) should cover the query occurrences.
+        let highlightedText = highlightedRuns.map { String(result.characters[$0.range]) }.joined()
+        XCTAssertEqual(highlightedText, "民主")
+    }
+
+    func testHighlightedNoMatchStillReturnsOriginalText() {
+        let text = "abc"
+        let result = highlighted(text, query: "zzz", base: .primary, highlight: .yellow)
+        XCTAssertEqual(String(result.characters), text)
+        XCTAssertTrue(result.runs.allSatisfy { $0.backgroundColor == nil })
+    }
+}
