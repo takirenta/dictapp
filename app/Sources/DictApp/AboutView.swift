@@ -34,7 +34,7 @@ struct AboutView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Link("GitHub リポジトリ", destination: URL(string: "https://github.com/takirenta/dictapp")!)
+            Link("GitHub リポジトリ", destination: URL(string: "https://github.com/takirenta/quirel")!)
                 .font(.callout)
         }
         .padding(24)
@@ -48,7 +48,7 @@ enum UpdateChecker {
     }()
 
     static func check() {
-        let url = URL(string: "https://api.github.com/repos/takirenta/dictapp/releases/latest")!
+        let url = URL(string: "https://api.github.com/repos/takirenta/quirel/releases/latest")!
         var request = URLRequest(url: url)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("Quirel", forHTTPHeaderField: "User-Agent")

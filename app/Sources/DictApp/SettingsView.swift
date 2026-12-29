@@ -45,8 +45,71 @@ struct SettingsView: View {
     @AppStorage("notesFolder") private var notesFolder = ""
     @AppStorage("noteTemplate") private var noteTemplate = ""
     @State private var presetChoice = "default"
+    @State private var showOrderSheet = false
+    @State private var orderDraft: [String] = []
     @StateObject private var history = SearchHistoryStore.shared
     @ObservedObject private var model = DictModel.shared
+
+    private func openOrderEditor() {
+        if model.dicts.isEmpty { model.scan() }
+        let saved = UserDefaults.standard.stringArray(forKey: "dictOrderList") ?? []
+        let titles = model.dicts.map { $0.title }
+        var ordered: [String] = []
+        for s in saved where titles.contains(s) { ordered.append(s) }
+        for t in titles where !ordered.contains(t) { ordered.append(t) }
+        orderDraft = ordered
+        showOrderSheet = true
+    }
+
+    private func moveDraft(_ index: Int, by delta: Int) {
+        let target = index + delta
+        guard orderDraft.indices.contains(index), orderDraft.indices.contains(target) else { return }
+        orderDraft.swapAt(index, target)
+    }
+
+    private var orderSheet: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("辞書の並び順")
+                .font(.headline)
+            Text("上にある辞書ほど語釈の上に出ます（ドラッグまたは↑↓で並べ替え）")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            List {
+                ForEach(Array(orderDraft.enumerated()), id: \.element) { index, title in
+                    HStack(spacing: 8) {
+                        Text("\(index + 1).")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, alignment: .trailing)
+                        Text(title)
+                            .font(.system(size: DS.body))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Button { moveDraft(index, by: -1) } label: { Image(systemName: "chevron.up") }
+                            .buttonStyle(.borderless)
+                            .disabled(index == 0)
+                        Button { moveDraft(index, by: 1) } label: { Image(systemName: "chevron.down") }
+                            .buttonStyle(.borderless)
+                            .disabled(index == orderDraft.count - 1)
+                    }
+                }
+                .onMove { from, to in orderDraft.move(fromOffsets: from, toOffset: to) }
+            }
+            .frame(width: 420, height: 380)
+            HStack {
+                Spacer()
+                Button("キャンセル") { showOrderSheet = false }
+                    .keyboardShortcut(.cancelAction)
+                Button("保存") {
+                    UserDefaults.standard.set(orderDraft, forKey: "dictOrderList")
+                    showOrderSheet = false
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(16)
+        .frame(width: 460)
+    }
 
     var body: some View {
         let vaults = ObsidianVaults.detect()
@@ -218,6 +281,15 @@ struct SettingsView: View {
                 Picker("語釈の順番", selection: $dictOrder) {
                     Text("既定（選択中の辞書 → 広辞苑 → 大辞林 …）").tag("default")
                     Text("辞書名順").tag("title")
+                    Text("任意（自分で並べる）").tag("custom")
+                }
+                if dictOrder == "custom" {
+                    HStack(spacing: 8) {
+                        Button("並び順を編集…") { openOrderEditor() }
+                        Text("先頭に近い辞書ほど上に出ます")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 HStack(spacing: 8) {
                     Button("全文索引をすべて作成") {
@@ -267,5 +339,8 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: 440, height: 640)
+        .sheet(isPresented: $showOrderSheet) {
+            orderSheet
+        }
     }
 }

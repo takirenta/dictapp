@@ -155,13 +155,28 @@ final class DictModel: ObservableObject {
     /// "dictOrder" = "title" sorts by dictionary name; default puts the chosen dict first,
     /// then a short preference list (広辞苑 → 大辞林 → 大辞泉 → 明鏡 …).
     private func sortedHits(_ hits: [Hit]) -> [Hit] {
-        let byTitle = UserDefaults.standard.string(forKey: "dictOrder") == "title"
-        return hits.sorted { a, b in
-            if !byTitle {
+        let defaults = UserDefaults.standard
+        let mode = defaults.string(forKey: "dictOrder") ?? "default"
+        switch mode {
+        case "title":
+            return hits.sorted { $0.dictTitle < $1.dictTitle }
+        case "custom":
+            let list = defaults.stringArray(forKey: "dictOrderList") ?? []
+            func rank(_ title: String) -> Int {
+                if let i = list.firstIndex(where: { $0 == title || title.contains($0) }) { return i }
+                return list.count
+            }
+            return hits.sorted { a, b in
+                let ra = rank(a.dictTitle), rb = rank(b.dictTitle)
+                if ra != rb { return ra < rb }
+                return a.dictTitle < b.dictTitle
+            }
+        default:
+            return hits.sorted { a, b in
                 let ra = dictRank(a.dictTitle), rb = dictRank(b.dictTitle)
                 if ra != rb { return ra < rb }
+                return a.dictTitle < b.dictTitle
             }
-            return a.dictTitle < b.dictTitle
         }
     }
 

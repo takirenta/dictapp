@@ -1114,7 +1114,7 @@ struct ContentView: View {
         }
         .background(p.surface)
         .environment(\.openURL, OpenURLAction { url in
-            guard let scheme = url.scheme?.lowercased(), scheme == "quirel" || scheme == "dictapp", url.host == "term",
+            guard url.scheme?.lowercased() == "quirel", url.host == "term",
                   let term = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                       .queryItems?.first(where: { $0.name == "q" })?.value,
                   !term.isEmpty else { return .systemAction }
@@ -1386,7 +1386,7 @@ struct ContentView: View {
     }
 
     private func handleOpenURL(_ url: URL) {
-        guard let scheme = url.scheme?.lowercased(), scheme == "quirel" || scheme == "dictapp" else { return }
+        guard url.scheme?.lowercased() == "quirel" else { return }
         if url.host?.lowercased() == "palette" {
             PaletteController.shared.show()
             if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),

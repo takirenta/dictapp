@@ -28,7 +28,7 @@ struct DictApp: App {
             }
             CommandGroup(replacing: .help) {
                 Button("Quirel ヘルプ") {
-                    NSWorkspace.shared.open(URL(string: "https://github.com/takirenta/dictapp#readme")!)
+                    NSWorkspace.shared.open(URL(string: "https://github.com/takirenta/quirel#readme")!)
                 }
             }
             DictFolderCommands()

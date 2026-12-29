@@ -8,7 +8,7 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 
 APP_NAME="Quirel"
 PRODUCT_NAME="DictApp"
-VERSION="1.25.0"
+VERSION="1.26.0"
 BUILD_NUMBER="1"
 BUNDLE_ID="local.hermes.dictapp"
 APP_BUNDLE="${ROOT_DIR}/build/${APP_NAME}.app"
@@ -81,7 +81,6 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
             <key>CFBundleURLSchemes</key>
             <array>
                 <string>quirel</string>
-                <string>dictapp</string>
             </array>
         </dict>
     </array>
