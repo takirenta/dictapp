@@ -46,6 +46,11 @@ struct DictApp: App {
             SettingsView()
         }
 
+        Window("辞書の並び順", id: "dictOrder") {
+            DictOrderEditorView()
+        }
+        .defaultSize(width: 560, height: 620)
+
         MenuBarExtra("Quirel", systemImage: "character.book.closed") {
             Button("検索パレットを開く　⌃⌥K") {
                 PaletteController.shared.show()

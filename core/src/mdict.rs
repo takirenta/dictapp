@@ -543,6 +543,40 @@ pub fn cached_entry_count(path: &str) -> Result<usize, String> {
     Ok(opened(path)?.entries_len())
 }
 
+
+/// Extract the Title attribute from an MDX header (UTF-16LE or UTF-8 XML).
+fn header_title(path: &Path) -> Option<String> {
+    use std::io::Read as _;
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut size_buf = [0u8; 4];
+    f.read_exact(&mut size_buf).ok()?;
+    let size = u32::from_be_bytes(size_buf) as usize;
+    if size == 0 || size > (1 << 20) {
+        return None;
+    }
+    let mut buf = vec![0u8; size];
+    f.read_exact(&mut buf).ok()?;
+    let text = if buf.len() >= 2 && buf.len() % 2 == 0 {
+        let units: Vec<u16> = buf.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        String::from_utf16(&units).ok().filter(|s| s.contains("Dictionary"))
+    } else {
+        None
+    }
+    .or_else(|| std::str::from_utf8(&buf).ok().map(|s| s.to_string()))?;
+    let start = text.find("Title=\"")? + 7;
+    let rest = &text[start..];
+    let end = rest.find('"')?;
+    let mut t = rest[..end].to_string();
+    // strip simple tags and entities often embedded in MDX titles
+    while let (Some(a), Some(b)) = (t.find('<'), t.find('>')) {
+        if b < a { break; }
+        t.replace_range(a..=b, "");
+    }
+    t = t.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'");
+    let t = t.trim().to_string();
+    if t.is_empty() || t == "Title (No HTML code allowed)" { None } else { Some(t) }
+}
+
 fn walk_mdx(dir: &Path, depth: usize, out: &mut Vec<(String, String)>) {
     if depth > 6 {
         return;
@@ -568,11 +602,9 @@ fn walk_mdx(dir: &Path, depth: usize, out: &mut Vec<(String, String)>) {
                 .map(|s| s.eq_ignore_ascii_case("mdx"))
                 .unwrap_or(false)
         {
-            let title = p
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_string();
+            let title = header_title(&p).unwrap_or_else(|| {
+                p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string()
+            });
             out.push((p.to_string_lossy().to_string(), title));
         }
     }

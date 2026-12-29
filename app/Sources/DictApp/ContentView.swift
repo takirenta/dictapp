@@ -91,6 +91,7 @@ private enum FavoritesExportKind {
 }
 
 struct ContentView: View {
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var model = DictModel.shared
     @StateObject private var history = SearchHistoryStore.shared
     @StateObject private var favorites = FavoritesStore.shared
@@ -1394,6 +1395,16 @@ struct ContentView: View {
                !value.isEmpty {
                 PaletteModel.shared.query = value
             }
+            return
+        }
+        if url.host?.lowercased() == "order" {
+            openWindow(id: "dictOrder")
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        if url.host?.lowercased() == "settings" {
+            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+            NSApp.activate(ignoringOtherApps: true)
             return
         }
         if let host = url.host, !host.isEmpty, host.lowercased() != "search" { return }
