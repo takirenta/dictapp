@@ -43,7 +43,7 @@ private func renderedText(
             let term = refTerm(str)
             if !term.isEmpty,
                let q = term.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-               let url = URL(string: "dictapp://term?q=\(q)") {
+               let url = URL(string: "quirel://term?q=\(q)") {
                 a.link = url
                 a.foregroundColor = highlight ?? base
                 a.underlineStyle = Text.LineStyle.single
@@ -1011,6 +1011,17 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// One block per dictionary: entries of the same dictionary (e.g. 国語 + 和英) stay together.
+    private func groupedHits(_ candidate: Candidate) -> [(title: String, hits: [Hit])] {
+        var order: [String] = []
+        var map: [String: [Hit]] = [:]
+        for h in candidate.hits {
+            if map[h.dictTitle] == nil { order.append(h.dictTitle) }
+            map[h.dictTitle, default: []].append(h)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
+
     private func readerContent(_ candidate: Candidate, palette p: DSPalette) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -1020,43 +1031,51 @@ struct ContentView: View {
                 }
                 .padding(.bottom, DS.sp16)
 
-                ForEach(Array(candidate.hits.enumerated()), id: \.element.id) { index, hit in
+                ForEach(Array(groupedHits(candidate).enumerated()), id: \.offset) { gi, group in
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(hit.dictTitle)
+                        Text(group.title)
                             .font(.system(size: DS.caption, weight: .semibold))
                             .foregroundStyle(p.accent)
                             .tracking(DS.caption * 0.06)
-                        Text(highlighted(
-                            cleanHeading(hit.heading),
-                            query: model.query.trimmingCharacters(in: .whitespacesAndNewlines),
-                            base: p.text,
-                            highlight: p.accent
-                        ))
-                            .font(.system(size: DS.large, weight: .bold))
-                            .lineSpacing(DS.sp4)
-                            .tracking(-DS.large * 0.015)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, DS.sp8)
-                        renderedText(
-                            hit.segments,
-                            query: model.query.trimmingCharacters(in: .whitespacesAndNewlines),
-                            highlight: p.accent,
-                            base: p.text
-                        )
-                            .font(.system(size: readingMode ? max(fontSize, 15) : fontSize))
-                            .foregroundStyle(p.text)
-                            .lineSpacing(fontSize * ((readingMode ? lineHeight + 0.2 : lineHeight) - 1.0))
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, DS.sp24)
-                        let refs = referenceTerms(hit)
-                        if !refs.isEmpty {
-                            referenceRow(refs, palette: p)
-                                .padding(.top, DS.sp12)
+                        ForEach(Array(group.hits.enumerated()), id: \.element.id) { hi, hit in
+                            if hi > 0 {
+                                Rectangle()
+                                    .fill(p.hairline)
+                                    .frame(height: 1)
+                                    .padding(.vertical, DS.sp16)
+                            }
+                            Text(highlighted(
+                                cleanHeading(hit.heading),
+                                query: model.query.trimmingCharacters(in: .whitespacesAndNewlines),
+                                base: p.text,
+                                highlight: p.accent
+                            ))
+                                .font(.system(size: DS.large, weight: .bold))
+                                .lineSpacing(DS.sp4)
+                                .tracking(-DS.large * 0.015)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, DS.sp8)
+                            renderedText(
+                                hit.segments,
+                                query: model.query.trimmingCharacters(in: .whitespacesAndNewlines),
+                                highlight: p.accent,
+                                base: p.text
+                            )
+                                .font(.system(size: readingMode ? max(fontSize, 15) : fontSize))
+                                .foregroundStyle(p.text)
+                                .lineSpacing(fontSize * ((readingMode ? lineHeight + 0.2 : lineHeight) - 1.0))
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, DS.sp24)
+                            let refs = referenceTerms(hit)
+                            if !refs.isEmpty {
+                                referenceRow(refs, palette: p)
+                                    .padding(.top, DS.sp12)
+                            }
                         }
                     }
-                    if index < candidate.hits.count - 1 {
+                    if gi < groupedHits(candidate).count - 1 {
                         Rectangle()
                             .fill(p.hairline)
                             .frame(height: 1)
@@ -1095,7 +1114,7 @@ struct ContentView: View {
         }
         .background(p.surface)
         .environment(\.openURL, OpenURLAction { url in
-            guard url.scheme == "dictapp", url.host == "term",
+            guard let scheme = url.scheme?.lowercased(), scheme == "quirel" || scheme == "dictapp", url.host == "term",
                   let term = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                       .queryItems?.first(where: { $0.name == "q" })?.value,
                   !term.isEmpty else { return .systemAction }
@@ -1367,7 +1386,7 @@ struct ContentView: View {
     }
 
     private func handleOpenURL(_ url: URL) {
-        guard url.scheme?.lowercased() == "dictapp" else { return }
+        guard let scheme = url.scheme?.lowercased(), scheme == "quirel" || scheme == "dictapp" else { return }
         if url.host?.lowercased() == "palette" {
             PaletteController.shared.show()
             if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),

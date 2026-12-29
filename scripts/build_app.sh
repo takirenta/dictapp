@@ -6,15 +6,16 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 
-APP_NAME="DictApp"
-VERSION="1.24.0"
+APP_NAME="Quirel"
+PRODUCT_NAME="DictApp"
+VERSION="1.25.0"
 BUILD_NUMBER="1"
 BUNDLE_ID="local.hermes.dictapp"
 APP_BUNDLE="${ROOT_DIR}/build/${APP_NAME}.app"
 CONTENTS_DIR="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
-BINARY_PATH="${ROOT_DIR}/app/.build/release/${APP_NAME}"
+BINARY_PATH="${ROOT_DIR}/app/.build/release/${PRODUCT_NAME}"
 
 cd "${ROOT_DIR}/app"
 swift build -c release
@@ -76,9 +77,10 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
     <array>
         <dict>
             <key>CFBundleURLName</key>
-            <string>local.hermes.dictapp.url</string>
+            <string>local.hermes.quirel.url</string>
             <key>CFBundleURLSchemes</key>
             <array>
+                <string>quirel</string>
                 <string>dictapp</string>
             </array>
         </dict>

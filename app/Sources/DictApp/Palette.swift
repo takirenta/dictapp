@@ -87,7 +87,7 @@ enum HotKey {
         )
 
         if ProcessInfo.processInfo.environment["DICTAPP_DEBUG_HOTKEY"] != nil {
-            let msg = "DictApp: RegisterEventHotKey status=\(status) handler=\(handlerStatus) noErr=\(noErr)\n"
+            let msg = "Quirel: RegisterEventHotKey status=\(status) handler=\(handlerStatus) noErr=\(noErr)\n"
             FileHandle.standardError.write(Data(msg.utf8))
         }
     }
@@ -342,7 +342,7 @@ final class PaletteController {
             backing: .buffered,
             defer: false
         )
-        panel.title = "DictApp"
+        panel.title = "Quirel"
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isFloatingPanel = true

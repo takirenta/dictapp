@@ -137,7 +137,7 @@ final class DictModel: ObservableObject {
             }
             candidates = sorted.map { entry in
                 Candidate(heading: entry.candidate.heading,
-                          hits: entry.candidate.hits.sorted { dictRank($0.dictTitle) < dictRank($1.dictTitle) })
+                          hits: sortedHits(entry.candidate.hits))
             }
         case .kana:
             let sorted = indexed.sorted { lhs, rhs in
@@ -148,6 +148,20 @@ final class DictModel: ObservableObject {
             candidates = sorted.map { entry in
                 Candidate(heading: entry.candidate.heading, hits: entry.candidate.hits)
             }
+        }
+    }
+
+    /// Display order of dictionary blocks inside a candidate.
+    /// "dictOrder" = "title" sorts by dictionary name; default puts the chosen dict first,
+    /// then a short preference list (広辞苑 → 大辞林 → 大辞泉 → 明鏡 …).
+    private func sortedHits(_ hits: [Hit]) -> [Hit] {
+        let byTitle = UserDefaults.standard.string(forKey: "dictOrder") == "title"
+        return hits.sorted { a, b in
+            if !byTitle {
+                let ra = dictRank(a.dictTitle), rb = dictRank(b.dictTitle)
+                if ra != rb { return ra < rb }
+            }
+            return a.dictTitle < b.dictTitle
         }
     }
 

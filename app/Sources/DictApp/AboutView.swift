@@ -17,7 +17,7 @@ struct AboutView: View {
                 .resizable()
                 .frame(width: 96, height: 96)
 
-            Text("DictApp")
+            Text("Quirel")
                 .font(.title2.bold())
 
             Text("バージョン \(shortVersion)（\(buildVersion)）")
@@ -51,7 +51,7 @@ enum UpdateChecker {
         let url = URL(string: "https://api.github.com/repos/takirenta/dictapp/releases/latest")!
         var request = URLRequest(url: url)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("DictApp", forHTTPHeaderField: "User-Agent")
+        request.setValue("Quirel", forHTTPHeaderField: "User-Agent")
 
         URLSession.shared.dataTask(with: request) { data, response, error in
             if let error {

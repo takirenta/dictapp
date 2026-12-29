@@ -11,13 +11,13 @@ struct DictApp: App {
     }
 
     var body: some Scene {
-        Window("DictApp", id: "main") {
+        Window("Quirel", id: "main") {
             ContentView()
         }
         .defaultSize(width: 1040, height: 640)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("DictApp について") {
+                Button("Quirel について") {
                     openWindow(id: "about")
                 }
             }
@@ -27,7 +27,7 @@ struct DictApp: App {
                 }
             }
             CommandGroup(replacing: .help) {
-                Button("DictApp ヘルプ") {
+                Button("Quirel ヘルプ") {
                     NSWorkspace.shared.open(URL(string: "https://github.com/takirenta/dictapp#readme")!)
                 }
             }
@@ -36,7 +36,7 @@ struct DictApp: App {
             ReadingModeCommands()
         }
 
-        Window("DictApp について", id: "about") {
+        Window("Quirel について", id: "about") {
             AboutView()
         }
         .windowResizability(.contentSize)
@@ -45,11 +45,11 @@ struct DictApp: App {
             SettingsView()
         }
 
-        MenuBarExtra("DictApp", systemImage: "character.book.closed") {
+        MenuBarExtra("Quirel", systemImage: "character.book.closed") {
             Button("検索パレットを開く　⌃⌥K") {
                 PaletteController.shared.show()
             }
-            Button("DictApp を開く") {
+            Button("Quirel を開く") {
                 NSApp.activate(ignoringOtherApps: true)
             }
             if SelectionReader.isTrusted {

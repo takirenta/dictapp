@@ -9,10 +9,10 @@ bash "${SCRIPT_DIR}/build_app.sh"
 cd "${ROOT_DIR}"
 mkdir -p build
 hdiutil create \
-    -volname DictApp \
-    -srcfolder build/DictApp.app \
+    -volname Quirel \
+    -srcfolder build/Quirel.app \
     -ov \
     -format UDZO \
-    build/DictApp-1.24.0-beta.dmg
+    build/Quirel-1.25.0-beta.dmg
 
-echo "${ROOT_DIR}/build/DictApp-1.24.0-beta.dmg"
+echo "${ROOT_DIR}/build/Quirel-1.25.0-beta.dmg"

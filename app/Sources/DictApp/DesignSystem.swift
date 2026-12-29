@@ -24,7 +24,6 @@ func highlighted(_ text: String, query: String, base: Color, highlight: Color) -
         }
         var hit = AttributedString(String(text[match]))
         hit.foregroundColor = highlight
-        hit.backgroundColor = highlight.opacity(0.18)
         out.append(hit)
         cursor = match.upperBound
     }

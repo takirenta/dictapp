@@ -39,6 +39,7 @@ struct SettingsView: View {
     @AppStorage("lineHeight") private var lineHeight: Double = 1.65
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("paper") private var paper = "default"
+    @AppStorage("dictOrder") private var dictOrder = "default"
     @AppStorage("readingMode") private var readingMode = false
     @AppStorage("citationFormat") private var citationFormat = "markdown"
     @AppStorage("notesFolder") private var notesFolder = ""
@@ -214,6 +215,10 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section("検索") {
+                Picker("語釈の順番", selection: $dictOrder) {
+                    Text("既定（選択中の辞書 → 広辞苑 → 大辞林 …）").tag("default")
+                    Text("辞書名順").tag("title")
+                }
                 HStack(spacing: 8) {
                     Button("全文索引をすべて作成") {
                         if model.dicts.isEmpty { model.scan() }

@@ -1,4 +1,6 @@
-# DictApp
+# Quirel
+
+（旧称 DictApp）
 
 EPWING 辞書ビューアの新しい macOS アプリです。UI は SwiftUI、EPWING 処理のコアは Rust、辞書の読み込みには libeb を使用しています。macOS 13 以降（arm64）を対象としています。
 
@@ -39,7 +41,7 @@ EPWING 辞書ビューアの新しい macOS アプリです。UI は SwiftUI、E
 - 参照元（被リンク）: 語釈の「→参照」を逆引きし、その語を参照している見出しを「参照元:」チップで表示（クリックで検索）。
 - 参照チップ: 語釈中の相互参照（→みん‐しゅ【民主】など）を集め、本文下の「参照:」チップからクリックでその語へジャンプします。
 - 検索語のハイライト: 候補リストと見出しで、検索語に一致した部分をアクセント色で強調します。
-- URLスキーム: `dictapp://search?q=<語>` で外部（Obsidian・Raycast・スクリプト）から検索を起動できます。`dictapp://palette` でパレットを開けます。
+- URLスキーム: `quirel://search?q=<語>`（旧 `dictapp://` も可）で外部（Obsidian・Raycast・スクリプト）から検索を起動できます。`quirel://palette` でパレットを開けます。
 - 呼び出しパレット: `⌃⌥K`（どこからでも）でパレットが開き、全辞書を横断検索。`↑↓` 候補、`←→` 辞書、`⏎` コピー、`esc` 閉じる。メニューバーに常駐します。
 - お気に入りの書き出し: お気に入りタブの「書き出す」から Markdown / Anki CSV / クリップボードに出力します。
 - MDict 対応: `~/Dictionaries/mdict_extracted` 配下に展開した `.mdx`（MDict）辞書も一覧に加わり、検索できます（辞書名の末尾に `（MDict）` と表示）。検索は初回のみ読み込みで少し時間がかかり、以降はキャッシュされます。本文は HTML を平文にして表示します（画像・音声資源は未対応）。
@@ -60,7 +62,7 @@ EPWING 辞書ビューアの新しい macOS アプリです。UI は SwiftUI、E
 
 ## メニュー・その他
 
-- 「DictApp について」: バージョン・クレジット（libeb / wodix）・リポジトリへのリンク
+- 「Quirel について」: バージョン・クレジット（libeb / wodix）・リポジトリへのリンク
 - 「アップデートを確認…」: GitHub Releases の最新タグを照会（自動更新はしません）
 - 「ヘルプ」: README を開く
 - VoiceOver 用のアクセシビリティラベル（タブ・辞書チップ・候補行・パレット行）
@@ -80,16 +82,16 @@ Xcode が必要です（`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Develope
 
 `app/Package.swift` は事前にビルドされた Rust コアの静的ライブラリ（`core/target/release/libdictcore.a`）と libeb の静的ライブラリ（`~/.local/lib`）を絶対パスで参照しているため、これらが用意されている必要があります。
 
-アプリバンドルをビルドするには次を実行します。スクリプト内で `DEVELOPER_DIR` を設定し、`app/` で `swift build -c release` を実行した後、`build/DictApp.app` を組み立てて ad-hoc 署名します。
+アプリバンドルをビルドするには次を実行します。スクリプト内で `DEVELOPER_DIR` を設定し、`app/` で `swift build -c release` を実行した後、`build/Quirel.app` を組み立てて ad-hoc 署名します。
 
 ```sh
 bash scripts/build_app.sh
 ```
 
-出力されるバンドルのパスは `build/DictApp.app` です。実行するには次のようにします。
+出力されるバンドルのパスは `build/Quirel.app` です。実行するには次のようにします。
 
 ```sh
-open build/DictApp.app
+open build/Quirel.app
 ```
 
 直接ビルドコマンドを実行する場合は次のとおりです。
@@ -101,7 +103,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release
 
 このコマンドはバンドル化されていない実行ファイル `app/.build/release/DictApp` を生成します。
 
-DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-1.24.0-beta.dmg` を生成します。
+DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/Quirel-1.25.0-beta.dmg` を生成します。
 
 ```sh
 bash scripts/make_dmg.sh
