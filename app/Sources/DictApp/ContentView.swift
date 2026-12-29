@@ -317,6 +317,13 @@ struct ContentView: View {
         return false
     }
 
+    private func isInUserDict(_ hit: Hit) -> Bool {
+        let heading = NoteWriter.displayHeading(hit.heading)
+        let file = (UserDict.folderPath as NSString).appendingPathComponent("mine.usrdict")
+        guard let text = try? String(contentsOfFile: file, encoding: .utf8) else { return false }
+        return text.contains("\n## \(heading)\n")
+    }
+
     private func addToUserDict(_ hit: Hit) {
         let heading = NoteWriter.displayHeading(hit.heading)
         let body = NoteWriter.plainBody(for: hit)
@@ -330,7 +337,7 @@ struct ContentView: View {
             text += "\n## \(heading)\n\(body)\n"
             try text.write(toFile: file, atomically: true, encoding: .utf8)
             model.scan()
-            showToast("ユーザー辞書に追加しました")
+            showToast("「\(heading)」をユーザー辞書に追加しました")
         } catch {
             showToast("ユーザー辞書に追加できません: \(error.localizedDescription)")
         }
@@ -593,8 +600,17 @@ struct ContentView: View {
                 }
                 .disabled(model.isIndexing)
             }
-            dictChooserButton(p)
-                .layoutPriority(1)
+            if model.searchAll {
+                Text("全辞書 \(model.dicts.count)冊")
+                    .font(.system(size: DS.body))
+                    .foregroundStyle(p.text2)
+                    .lineLimit(1)
+                    .padding(.horizontal, DS.sp8)
+                    .accessibilityLabel("全辞書を検索中")
+            } else {
+                dictChooserButton(p)
+                    .layoutPriority(1)
+            }
         }
         .padding(.horizontal, DS.sp16)
         .frame(height: DS.toolbarH)
@@ -1081,10 +1097,13 @@ struct ContentView: View {
             PillButton(title: "ノート", primary: false, palette: p) {
                 saveNote(for: hit)
             }
-            PillButton(title: "＋ユーザー辞書", primary: false, palette: p) {
+            let already = isInUserDict(hit)
+            PillButton(title: already ? "✓ 追加済み" : "ユーザー辞書に追加", primary: false, palette: p) {
                 addToUserDict(hit)
             }
-            .accessibilityHint("この項目を見出し・本文のままユーザー辞書に追加")
+            .disabled(already)
+            .accessibilityLabel(already ? "ユーザー辞書に追加済み" : "ユーザー辞書に追加")
+            .accessibilityHint("この項目を見出し・本文のままユーザー辞書（マイ辞書）に追加")
             Spacer(minLength: 0)
         }
         .padding(.top, DS.sp16)

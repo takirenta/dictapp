@@ -11,7 +11,7 @@ struct DictApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("DictApp") {
+        Window("DictApp", id: "main") {
             ContentView()
         }
         .defaultSize(width: 1040, height: 640)

@@ -138,7 +138,7 @@ struct CandidateRowView: View {
             .padding(.horizontal, DS.sp16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(minHeight: DS.hitMinH, alignment: .topLeading)
-            .background(selected ? palette.accentSoft : (hovering ? palette.rowHover : Color.clear))
+            .background(hovering ? palette.rowHover : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
