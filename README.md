@@ -54,6 +54,7 @@ EPWING 辞書ビューアの新しい macOS アプリです。UI は SwiftUI、E
 - サブブック: 複数のサブブックを持つ辞書（例: 広辞苑第六版＋付属資料）は、リーダー上部の「サブブック」メニューで切替えられます。**全辞書検索でも全サブブックを対象**にします（辞書名に「（付属資料）」などが付いて出ます）。
 - 選択テキストで引く: `⌃⌥K` を押すと、他アプリで選択中のテキストを検索語に自動入力します（要アクセシビリティ許可。未許可でもパレットは通常どおり使えます）。
 - ノート: 「ノート」ボタン（`⌘⇧N`）で 1 語 1 ノートの Markdown ファイルを保存します。保存先は初回に選択（既定なし）。既存ノートには `## 辞書名` の節を追加または置換します。書式は設定のテンプレートで変更できます（`{{見出し}} {{読み}} {{辞書}} {{本文}} {{引用}} {{日付}}`）。
+- 配色: Apple HIG のダイナミックシステムカラー（labelColor / secondaryLabelColor / separatorColor / controlAccentColor / windowBackgroundColor 等）を採用し、ライト・ダーク・アクセント色変更・コントラスト設定に自動追従。本文配色は「標準／セピア／ダーク」。
 - 設定（⌘,）: 文字サイズ 12〜24pt、行間 1.4〜2.0、外観（システム／ライト／ダーク）、本文の配色（標準／セピア／ダーク）、読書モード、引用の形式、ノートの保存先・テンプレート（Obsidian / Logseq プリセット）。
 - 本文表示: 外字はビットマップを画像として本文中にインライン表示します。
 
@@ -100,7 +101,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release
 
 このコマンドはバンドル化されていない実行ファイル `app/.build/release/DictApp` を生成します。
 
-DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-1.19.0-beta.dmg` を生成します。
+DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-1.20.0-beta.dmg` を生成します。
 
 ```sh
 bash scripts/make_dmg.sh

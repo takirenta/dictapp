@@ -355,9 +355,26 @@ final class PaletteController {
         return panel
     }
 
+    private func syncAppearance() {
+        let d = UserDefaults.standard
+        let paper = d.string(forKey: "paper") ?? "default"
+        let appearance = d.string(forKey: "appearance") ?? "system"
+        var name: NSAppearance.Name?
+        if paper == "dark" { name = .darkAqua }
+        else if paper != "sepia" {
+            switch appearance {
+            case "light": name = .aqua
+            case "dark": name = .darkAqua
+            default: name = nil
+            }
+        }
+        panel?.appearance = name.map { NSAppearance(named: $0) } ?? nil
+    }
+
     func show() {
         let panel = panel ?? makePanel()
         self.panel = panel
+        syncAppearance()
         PaletteModel.shared.reset()
         PaletteModel.shared.focusTick &+= 1
         if SelectionReader.isTrusted,

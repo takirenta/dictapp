@@ -62,6 +62,7 @@ final class DictModel: ObservableObject {
     @Published var subbookIndex = 0
     @Published var subbookTitles: [String] = []
     @Published var hits: [Hit] = []
+    private var isScanning = false
     @Published var candidates: [Candidate] = []
     @Published var status = ""
     @Published var isIndexing = false
@@ -96,7 +97,7 @@ final class DictModel: ObservableObject {
     private var lastHits: [Hit] = []
 
     /// libeb is not safe for concurrent use across books; serialize every libeb call.
-    nonisolated static let ebLock = NSLock()
+    nonisolated static let ebLock = NSRecursiveLock()
     private var searchGeneration = 0
 
     var candidateSort: CandidateSort {
@@ -228,6 +229,13 @@ final class DictModel: ObservableObject {
     }
 
     func scan() {
+        // libeb is not thread-safe: serialise scans and skip re-entrant calls
+        // (multiple windows each fire .task { model.scan() } at launch).
+        guard !isScanning else { return }
+        isScanning = true
+        defer { isScanning = false }
+        Self.ebLock.lock()
+        defer { Self.ebLock.unlock() }
         if !initialized {
             _ = dict_init()
             initialized = true

@@ -124,6 +124,7 @@ struct ContentView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var preferredScheme: ColorScheme? {
+        if paper == "dark" { return .dark }
         switch appearance {
         case "light": return .light
         case "dark": return .dark

@@ -71,8 +71,7 @@ enum DS {
 
     static func palette(scheme: ColorScheme, paper: String) -> DSPalette {
         if paper == "sepia" { return .sepia }
-        if scheme == .dark || paper == "dark" { return .dark }
-        return .light
+        return .system   // dynamic system colours follow the effective appearance
     }
 }
 
@@ -98,34 +97,26 @@ struct DSPalette {
     var hairline: Color
     var rowHover: Color
 
-    static let light = DSPalette(
-        bg: Color(hex: 0xF2F2F7),
-        surface: Color(hex: 0xFFFFFF),
-        surface2: Color(hex: 0xFAFAFC),
-        text: Color(hex: 0x1D1D1F),
-        text2: Color(hex: 0x5F5F64),
-        text3: Color(hex: 0x737378),
-        accent: Color(hex: 0x005CC4),
-        accentSoft: Color(hex: 0x005CC4).opacity(0.10),
-        onAccent: Color(hex: 0xFFFFFF),
-        hairline: Color.black.opacity(0.08),
-        rowHover: Color.black.opacity(0.035)
+    /// Apple dynamic system colours (macOS HIG "System colors"):
+    /// label / secondaryLabel / tertiaryLabel, separatorColor, controlAccentColor …
+    /// They follow Light/Dark, Increase Contrast and the user's accent colour automatically.
+    static let system = DSPalette(
+        bg: Color(nsColor: .windowBackgroundColor),
+        surface: Color(nsColor: .textBackgroundColor),
+        surface2: Color(nsColor: .windowBackgroundColor),
+        text: Color(nsColor: .labelColor),
+        // Apple's secondary/tertiary labels are meant for large type; opacities are
+        // tuned so 11–13 pt text still clears WCAG AA on both appearances.
+        text2: Color(nsColor: .labelColor).opacity(0.74),
+        text3: Color(nsColor: .labelColor).opacity(0.65),
+        accent: Color(nsColor: .controlAccentColor),
+        accentSoft: Color(nsColor: .controlAccentColor).opacity(0.14),
+        onAccent: Color.white,
+        hairline: Color(nsColor: .separatorColor),
+        rowHover: Color(nsColor: .unemphasizedSelectedContentBackgroundColor).opacity(0.55)
     )
 
-    static let dark = DSPalette(
-        bg: Color(hex: 0x141416),
-        surface: Color(hex: 0x1D1D1F),
-        surface2: Color(hex: 0x232326),
-        text: Color(hex: 0xF5F5F7),
-        text2: Color(hex: 0xA1A1A6),
-        text3: Color(hex: 0x8E8E93),
-        accent: Color(hex: 0x4DA3FF),
-        accentSoft: Color(hex: 0x4DA3FF).opacity(0.14),
-        onAccent: Color(hex: 0x05121F),
-        hairline: Color.white.opacity(0.10),
-        rowHover: Color.white.opacity(0.05)
-    )
-
+    /// Paper-like sepia: deliberately warm/unlinked to the system appearance.
     static let sepia = DSPalette(
         bg: Color(hex: 0xEFE8D8),
         surface: Color(hex: 0xF8F2E5),
