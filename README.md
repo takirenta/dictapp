@@ -153,7 +153,7 @@ MDict（.mdx）は `~/Dictionaries/mdict_extracted` に展開して置きます�
 - コトノコ（Kotonoko）— かつての macOS 向け EPWING ビューア（BSD-3-Clause）
 - EBWin / EBMac / EBPocket（EB シリーズ）— EPWING ビューアの草分け
 
-本アプリのコードは上記いずれの実装からも流用していません（libeb・wodix の OSS のみ利用）。
+本アプリのコードは上記いずれの実装からも流用していません（libeb の OSS のみ利用）。外字の Unicode 対応表（`app/Resources/GaijiTables.json`）は EBMac の外字表を参考に作成しています。
 
 ## ライセンス
 
@@ -161,6 +161,6 @@ MDict（.mdx）は `~/Dictionaries/mdict_extracted` に展開して置きます�
 
 ## 技術メモ
 
-- バンドルIDは `local.hermes.dictapp`、全文索引は `~/Library/Application Support/DictApp/ft/` のまま（旧名 DictApp 時代の設定・索引をそのまま引き継ぐため意図的に変更していない）
+- バンドルIDは `local.hermes.quirel`、全文索引は `~/Library/Application Support/Quirel/ft/`（旧 DictApp 時代の設定・索引は初回起動時に自動移行）
 - 参照元（バックリンク）は3文字未満の語では表示しない: 本文の LIKE 全走査が全EPWINGインデックス（130冊規模）に及ぶため
 - 語釈の並び順設定（既定／辞書名順／任意）はパレットのプレビューにも適用される
