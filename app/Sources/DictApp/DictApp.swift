@@ -7,6 +7,7 @@ struct DictApp: App {
     @Environment(\.openWindow) private var openWindow
 
     init() {
+        Migration.runIfNeeded()
         HotKey.install()
     }
 

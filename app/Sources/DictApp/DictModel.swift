@@ -844,7 +844,7 @@ final class DictModel: ObservableObject {
         return hash
     }
 
-    /// ~/Library/Application Support/DictApp/ft/<16-hex FNV-1a hash>.sqlite
+    /// ~/Library/Application Support/Quirel/ft/<16-hex FNV-1a hash>.sqlite
     nonisolated static func fullTextIndexURL(for bookPath: String) -> URL {
         let fm = FileManager.default
         let base: URL
@@ -855,7 +855,7 @@ final class DictModel: ObservableObject {
                 .appendingPathComponent("Library/Application Support", isDirectory: true)
         }
         let dir = base
-            .appendingPathComponent("DictApp", isDirectory: true)
+            .appendingPathComponent("Quirel", isDirectory: true)
             .appendingPathComponent("ft", isDirectory: true)
         let name = String(format: "%016llx", fnv1a64(bookPath)) + ".sqlite"
         return dir.appendingPathComponent(name)

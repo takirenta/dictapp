@@ -17,7 +17,7 @@ hdiutil create \
     -srcfolder "${STAGE}" \
     -ov \
     -format UDZO \
-    build/Quirel-1.29.0-beta.dmg
+    build/Quirel-1.30.0-beta.dmg
 rm -rf "${STAGE}"
 
-echo "${ROOT_DIR}/build/Quirel-1.29.0-beta.dmg"
+echo "${ROOT_DIR}/build/Quirel-1.30.0-beta.dmg"
