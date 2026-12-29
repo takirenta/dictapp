@@ -306,6 +306,147 @@ pub fn ft_search(db_path: &str, query: &str, limit: i32) -> Result<Vec<(String, 
     Ok(out)
 }
 
+/// Extract the inner text of every `[[R:...]]` span from `body`, honoring
+/// nested markers such as `[[G:...]]` inside a reference span.
+fn ft_r_spans(body: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let bytes = body.as_bytes();
+    let mut search = 0usize;
+    while let Some(rel) = body[search..].find("[[R:") {
+        let start = search + rel;
+        let inner_start = start + 4;
+        let mut i = inner_start;
+        let mut depth = 1usize;
+        let mut end = None;
+        while i < bytes.len() {
+            if body[i..].starts_with("[[") {
+                depth += 1;
+                i += 2;
+            } else if body[i..].starts_with("]]") {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(i);
+                    break;
+                }
+                i += 2;
+            } else {
+                let ch = body[i..].chars().next().unwrap();
+                i += ch.len_utf8();
+            }
+        }
+        match end {
+            Some(end_idx) => {
+                out.push(&body[inner_start..end_idx]);
+                search = end_idx + 2;
+            }
+            None => break,
+        }
+    }
+    out
+}
+
+/// Remove nested `[[G:...]]` markers from reference inner text.
+fn ft_strip_gaiji(ref_text: &str) -> String {
+    let mut out = String::with_capacity(ref_text.len());
+    let mut i = 0usize;
+    while i < ref_text.len() {
+        if ref_text[i..].starts_with("[[G:") {
+            if let Some(end_rel) = ref_text[i + 4..].find("]]") {
+                i = i + 4 + end_rel + 2;
+                continue;
+            }
+        }
+        let ch = ref_text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn ft_clean_ref_text(inner: &str) -> String {
+    let stripped = ft_strip_gaiji(inner);
+    let trimmed = stripped.trim();
+    let cleaned = trimmed.trim_start_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '→' | '⇒' | '⇔' | '➡' | '▶' | '▸')
+    });
+    cleaned.trim_end().to_string()
+}
+
+fn ft_first_bracket_content(s: &str) -> Option<&str> {
+    let start = s.find('【')? + '【'.len_utf8();
+    let rest = &s[start..];
+    let end = rest.find('】')?;
+    Some(&rest[..end])
+}
+
+/// Find headwords whose body contains a `[[R:...]]` reference to `term`.
+/// Long terms (>= 3 chars) use the FTS5 index for candidate rows; shorter
+/// terms use a body LIKE scan. Returns deduplicated headings in row order.
+pub fn ft_backlinks(db_path: &str, term: &str, limit: i32) -> Result<Vec<String>, String> {
+    if limit <= 0 {
+        return Ok(Vec::new());
+    }
+    let conn = Connection::open(db_path).map_err(|e| format!("open db: {e}"))?;
+    let cap = ((limit as i64) * 30).max(300);
+    let mut rows: Vec<(String, String)> = Vec::new();
+    if term.chars().count() >= 3 {
+        let escaped = term.replace('"', "\"\"");
+        let match_expr = format!("\"{escaped}\"");
+        let mut stmt = conn
+            .prepare(
+                "SELECT heading, body FROM entries
+                 WHERE entries MATCH ?1 LIMIT ?2",
+            )
+            .map_err(|e| format!("prepare: {e}"))?;
+        let mapped = stmt
+            .query_map(params![match_expr, cap], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| format!("query: {e}"))?;
+        for row in mapped {
+            rows.push(row.map_err(|e| format!("row: {e}"))?);
+        }
+    } else {
+        let mut stmt = conn
+            .prepare(
+                "SELECT heading, body FROM entries
+                 WHERE body LIKE '%'||?1||'%' LIMIT ?2",
+            )
+            .map_err(|e| format!("prepare: {e}"))?;
+        let mapped = stmt
+            .query_map(params![term, cap], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| format!("query: {e}"))?;
+        for row in mapped {
+            rows.push(row.map_err(|e| format!("row: {e}"))?);
+        }
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let limit = limit as usize;
+    for (heading, body) in rows {
+        let mut hit = false;
+        for inner in ft_r_spans(&body) {
+            let cleaned = ft_clean_ref_text(inner);
+            if cleaned.contains(term)
+                || ft_first_bracket_content(&cleaned).map(|x| x == term).unwrap_or(false)
+            {
+                hit = true;
+                break;
+            }
+        }
+        if hit && seen.insert(heading.clone()) {
+            out.push(heading);
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Walk `root` (depth <= 4) and collect directories holding a CATALOGS/catalog file.
 pub fn scan_books(root: &str) -> Vec<String> {
     fn walk(dir: &std::path::Path, depth: usize, out: &mut Vec<String>) {
@@ -463,6 +604,34 @@ pub extern "C" fn ft_search_c(
     hits.len().min(c_int::MAX as usize) as c_int
 }
 
+/// C entry for Swift: find headwords whose body references `term`, writing
+/// one `heading\n` line per hit into `out`. Output is NUL-terminated and
+/// truncated only at a complete line boundary. Returns the hit count (>= 0),
+/// or -1 on error.
+#[no_mangle]
+pub extern "C" fn ft_backlinks_c(
+    db_path: *const c_char,
+    term: *const c_char,
+    limit: c_int,
+    out: *mut c_char,
+    outsz: c_int,
+) -> c_int {
+    let (Some(db), Some(t)) = (ft_c_str(db_path), ft_c_str(term)) else {
+        return -1;
+    };
+    let hits = match ft_backlinks(&db, &t, limit) {
+        Ok(h) => h,
+        Err(_) => return -1,
+    };
+    let mut buf = String::new();
+    for heading in &hits {
+        buf.push_str(&ft_sanitize_field(heading));
+        buf.push('\n');
+    }
+    mdict_write_lines(out, outsz, &buf);
+    hits.len().min(c_int::MAX as usize) as c_int
+}
+
 fn mdict_sanitize_field(s: &str) -> String {
     s.chars()
         .map(|c| {
@@ -582,4 +751,51 @@ pub extern "C" fn mdict_resource_c(
         *out.add(bytes.len()) = 0;
     }
     bytes.len().min(c_int::MAX as usize) as c_int
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ft_backlinks_finds_reverse_references() {
+        let mut path = std::env::temp_dir();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        path.push(format!("dictcore_backlinks_{}_{}.sqlite", std::process::id(), nanos));
+        let db = path.to_string_lossy().to_string();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE VIRTUAL TABLE entries USING fts5(heading, body, tokenize='trigram');
+                 CREATE TABLE meta(book TEXT, title TEXT);",
+            )
+            .unwrap();
+            let rows = [
+                ("直接民主主義", "…[[R:みんしゅ‐しゅぎ【民主主義】]]…"),
+                ("アテネ", "…[[R:[[G:1:46677]]みん‐しゅ【民主】]]…"),
+                ("無関係", "…本文…"),
+            ];
+            for (heading, body) in rows {
+                conn.execute(
+                    "INSERT INTO entries(heading, body) VALUES (?1, ?2)",
+                    params![heading, body],
+                )
+                .unwrap();
+            }
+        }
+        assert_eq!(
+            ft_backlinks(&db, "民主主義", 10).unwrap(),
+            vec!["直接民主主義".to_string()]
+        );
+        let dem = ft_backlinks(&db, "民主", 10).unwrap();
+        assert!(dem.contains(&"アテネ".to_string()));
+        assert!(!dem.contains(&"無関係".to_string()));
+        let _ = std::fs::remove_file(&path);
+        for suffix in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{db}{suffix}"));
+        }
+    }
 }

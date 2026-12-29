@@ -75,6 +75,15 @@ pub fn ft_build(book_path: &str, db_path: &str) -> Result<usize, String>;
 /// `body LIKE '%' || ? || '%'`. `limit` caps the number of results.
 pub fn ft_search(db_path: &str, query: &str, limit: i32)
     -> Result<Vec<(String, String)>, String>;
+
+/// Find headwords whose body contains a `[[R:...]]` reference to `term`.
+/// Reference spans are parsed with nesting support (e.g. `[[G:...]]` inside
+/// `[[R:...]]`); gaiji markers are stripped and leading arrows trimmed.
+/// Terms of >= 3 chars use FTS5 MATCH for candidate rows, shorter terms use
+/// a body LIKE scan. Returns deduplicated headings in row order, capped by
+/// `limit` (empty when nothing matches).
+pub fn ft_backlinks(db_path: &str, term: &str, limit: i32)
+    -> Result<Vec<String>, String>;
 ```
 
 ## Full-text C ABI exports
@@ -97,6 +106,15 @@ int ft_build_c(const char *book_path, const char *db_path, char *err, int errsz)
  */
 int ft_search_c(const char *db_path, const char *query, int limit,
                 char *out, int outsz);
+
+/* Find headwords whose body references `term`, returning at most `limit` hits.
+ * Writes one `heading\n` line per hit into `out`, sanitizing newlines inside
+ * headings to spaces and NUL-terminating `out`. Output is truncated cleanly
+ * at a line boundary so a UTF-8 character or a line is never split.
+ * Returns the hit count (>= 0), or -1 on error.
+ */
+int ft_backlinks_c(const char *db_path, const char *term, int limit,
+                   char *out, int outsz);
 ```
 
 Swift (`DictApp`) helpers:
