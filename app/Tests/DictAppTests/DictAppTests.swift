@@ -61,7 +61,7 @@ final class DictAppTests: XCTestCase {
         let expanded = NoteTemplate.expand(template, hit: hit)
         XCTAssertEqual(
             expanded,
-            "# みんしゅ\n関連: [[みんしゅ]]\n## テスト辞典\nみんしゅ"
+            "# 民主\n関連: [[民主]]\n## テスト辞典\nみんしゅ"
         )
     }
 
@@ -95,6 +95,15 @@ final class DictAppTests: XCTestCase {
         XCTAssertTrue(result.runs.allSatisfy { $0.backgroundColor == nil })
     }
 
+    func testNormalizedHeadingHandlesBracketsAndReadingPrefix() {
+        XCTAssertEqual(NoteWriter.normalizedHeading("しゃぜつ[謝絶]"), "謝絶")
+        XCTAssertEqual(NoteWriter.normalizedHeading("しゃぜつ　（謝絶）"), "謝絶")
+        XCTAssertEqual(NoteWriter.normalizedHeading("shazetsu謝絶"), "謝絶")
+        XCTAssertEqual(NoteWriter.normalizedHeading("しゃ‐ぜつ【謝絶】"), "謝絶")
+        XCTAssertEqual(NoteWriter.normalizedHeading("謝絶する"), "謝絶する")
+        XCTAssertEqual(NoteWriter.normalizedHeading("民主"), "民主")
+    }
+
     func testDisplayHeadingPrefersKanji() {
         XCTAssertEqual(NoteWriter.displayHeading("いしもだ‐しょう【石母田正】‥シヤウ"), "石母田正")
         XCTAssertEqual(NoteWriter.displayHeading("石母田正【いしもだしょう】"), "石母田正")
@@ -102,5 +111,6 @@ final class DictAppTests: XCTestCase {
         XCTAssertEqual(NoteWriter.displayHeading("アジア【Asia】"), "Asia")
         XCTAssertEqual(NoteWriter.displayHeading("あ【阿】"), "阿")
         XCTAssertEqual(NoteWriter.displayHeading("語源"), "語源")
+        XCTAssertEqual(NoteWriter.displayHeading("しゃぜつ[謝絶]"), "謝絶")
     }
 }

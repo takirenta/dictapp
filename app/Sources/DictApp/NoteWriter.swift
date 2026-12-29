@@ -72,24 +72,90 @@ added: {{日付}}
 }
 
 enum NoteWriter {
-    static func normalizedHeading(_ h: String) -> String {
-        var s = cleanHeading(h)
-        if let a = s.firstIndex(of: "【"), let b = s.lastIndex(of: "】"), a < b {
-            s = String(s[s.index(after: a)..<b])
+    private static let bracketPairs: [(Character, Character)] = [
+        ("【", "】"), ("［", "］"), ("[", "]"), ("（", "）"), ("(", ")"),
+        ("〔", "〕"), ("《", "》"), ("〈", "〉"), ("＜", "＞"), ("<", ">"),
+        ("｛", "｝"), ("{", "}")
+    ]
+
+    private static func isKanjiChar(_ ch: Character) -> Bool {
+        for scalar in ch.unicodeScalars {
+            switch scalar.value {
+            case 0x4E00...0x9FFF, 0x3400...0x4DBF, 0xF900...0xFAFF, 0x3005: return true
+            default: continue
+            }
         }
-        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return false
+    }
+
+    private static func isReadingPrefixChar(_ ch: Character) -> Bool {
+        if ch.isASCII {
+            return ch.isLetter || ch.isNumber || ch == " " || ch == "-"
+        }
+        if ch == "　" || ch == " " || ch == "・" || ch == "-" || ch == "‐" || ch == "—" {
+            return true
+        }
+        for scalar in ch.unicodeScalars {
+            switch scalar.value {
+            case 0x3041...0x309F, 0x30A0...0x30FF, 0x30FC: return true
+            default: continue
+            }
+        }
+        return false
+    }
+
+    private static func coreWord(_ s: String) -> String {
+        var result = s.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Bracket step: first bracket pair whose open precedes its close.
+        var chosenOpen: String.Index?
+        var chosenClose: Character?
+        for (open, close) in bracketPairs {
+            guard let o = result.firstIndex(of: open) else { continue }
+            let afterOpen = result.index(after: o)
+            guard result[afterOpen...].contains(close) else { continue }
+            if chosenOpen == nil || o < chosenOpen! {
+                chosenOpen = o
+                chosenClose = close
+            }
+        }
+        if let o = chosenOpen, let close = chosenClose {
+            let afterOpen = result.index(after: o)
+            let c = result[afterOpen...].firstIndex(of: close)!
+            let inside = String(result[afterOpen..<c]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let outside = (String(result[..<o]) + String(result[result.index(after: c)...]))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if hasKanji(inside) && !hasKanji(outside) {
+                result = inside
+            } else if !hasKanji(inside) && hasKanji(outside) {
+                result = outside
+            } else {
+                result = inside
+            }
+        }
+
+        // Drop a leading reading run glued before the first kanji, e.g. `shazetsu謝絶`.
+        if hasKanji(result), let k = result.firstIndex(where: { isKanjiChar($0) }) {
+            if k != result.startIndex {
+                let prefix = result[..<k]
+                if prefix.allSatisfy({ isReadingPrefixChar($0) }) {
+                    result = String(result[k...])
+                }
+            }
+        }
+
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func normalizedHeading(_ h: String) -> String {
+        coreWord(cleanHeading(h))
     }
 
     /// Display name for a heading: prefer the kanji form.
     /// `石母田正【いしもだしょう】` (kanji first, kana reading inside brackets) must yield 石母田正,
     /// while `いしもだ‐しょう【石母田正】` also yields 石母田正.
     static func displayHeading(_ h: String) -> String {
-        let s = cleanHeading(h)
-        guard let a = s.firstIndex(of: "【"), let b = s.lastIndex(of: "】"), a < b else { return s }
-        let inside = String(s[s.index(after: a)..<b]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let before = String(s[..<a]).trimmingCharacters(in: .whitespacesAndNewlines)
-        if isKanaOnly(inside), hasKanji(before) { return before }
-        return inside
+        coreWord(cleanHeading(h))
     }
 
     private static func isKanaOnly(_ s: String) -> Bool {
