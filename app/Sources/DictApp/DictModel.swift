@@ -1160,6 +1160,8 @@ final class DictModel: ObservableObject {
                 let h = hit.heading
                 if h == q || seen.contains(h) { continue }
                 seen.insert(h)
+                // Levenshtein distance can never be <= 2 when lengths differ by more than 2.
+                if abs(h.count - q.count) > 2 { continue }
                 let distance = levenshtein(h, q)
                 if distance >= 1 && distance <= 2 {
                     out.append(h)

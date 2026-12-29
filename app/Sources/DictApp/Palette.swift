@@ -147,6 +147,8 @@ final class PaletteModel: ObservableObject {
         let shared = DictModel.shared.dicts
         if !shared.isEmpty { return shared }
         if let cached = cachedDicts { return cached }
+        DictModel.ebLock.lock()
+        defer { DictModel.ebLock.unlock() }
         _ = dict_init()
         let root = ("~/Dictionaries/epwing" as NSString).expandingTildeInPath
         var buf = [CChar](repeating: 0, count: 1 << 20)

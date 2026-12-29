@@ -107,6 +107,7 @@ struct ContentView: View {
     @State private var isNavigating = false
     @State private var pendingRestore: (heading: String?, dict: String?)? = nil
     @State private var suggestions: [String] = []
+    @State private var suggestionTask: Task<[String], Never>?
     @State private var showDictPicker = false
     @FocusState private var queryFocused: Bool
     @State private var dictHovering = false
@@ -1258,14 +1259,20 @@ struct ContentView: View {
         .background(p.surface)
         .task(id: trimmed) {
             suggestions = []
+            suggestionTask?.cancel()
+            suggestionTask = nil
             guard trimmed.count >= 2 else { return }
             let dicts = model.dicts
             guard !dicts.isEmpty else { return }
             try? await Task.sleep(nanoseconds: 400_000_000)
             if Task.isCancelled { return }
-            let found = await Task.detached(priority: .userInitiated) {
+            // Detached work so the UI stays responsive; keep the handle so a new query can cancel it
+            // (suggestions checks Task.isCancelled between dictionaries).
+            let work = Task.detached(priority: .userInitiated) {
                 DictModel.suggestions(dicts: dicts, query: trimmed)
-            }.value
+            }
+            suggestionTask = work
+            let found = await work.value
             guard !Task.isCancelled else { return }
             suggestions = found
         }
