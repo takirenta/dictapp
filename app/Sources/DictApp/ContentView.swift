@@ -66,7 +66,6 @@ struct ContentView: View {
     @State private var filter = ""
     @State private var selectedHeading: String?
     @State private var selectedDict: String?
-    @State private var showDictMenu = false
     @State private var navStack: [NavSnapshot] = []
     @State private var isNavigating = false
     @State private var pendingRestore: (heading: String?, dict: String?)? = nil
@@ -191,14 +190,6 @@ struct ContentView: View {
         return true
     }
 
-    private func moveDict(_ delta: Int) -> Bool {
-        guard let candidate = currentCandidate, !candidate.hits.isEmpty else { return false }
-        let currentIndex = candidate.hits.firstIndex(where: { $0.dictTitle == selectedDict }) ?? 0
-        let newIndex = min(max(currentIndex + delta, 0), candidate.hits.count - 1)
-        selectedDict = candidate.hits[newIndex].dictTitle
-        return true
-    }
-
     private func handleKey(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let chars = (event.charactersIgnoringModifiers ?? "").lowercased()
@@ -246,12 +237,6 @@ struct ContentView: View {
                     return true
                 }
             }
-            if chars.count == 1, let digit = Int(chars), digit >= 1, digit <= 9 {
-                guard let candidate = currentCandidate,
-                      candidate.hits.indices.contains(digit - 1) else { return false }
-                selectedDict = candidate.hits[digit - 1].dictTitle
-                return true
-            }
         }
 
         if flags.isEmpty && !editingText {
@@ -260,10 +245,6 @@ struct ContentView: View {
                 return moveCandidate(-1)
             case 125:
                 return moveCandidate(1)
-            case 123:
-                return moveDict(-1)
-            case 124:
-                return moveDict(1)
             default:
                 break
             }
@@ -618,7 +599,7 @@ struct ContentView: View {
                     Spacer(minLength: DS.sp8)
                     sortMenu(p)
                 }
-                Text("↑↓ 候補 ・ ←→ 辞書 ・ ⌘C コピー ・ ⌘D お気に入り")
+                Text("↑↓ 候補 ・ ⌘C コピー ・ ⌘D お気に入り")
                     .font(.system(size: 10))
                     .foregroundStyle(p.text3.opacity(0.8))
                     .lineLimit(1)
@@ -803,112 +784,6 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func subbookRow(palette p: DSPalette) -> some View {
-        let idx = model.subbookTitles.indices.contains(model.subbookIndex) ? model.subbookIndex : 0
-        let current = model.subbookTitles[idx]
-        return HStack(spacing: DS.sp8) {
-            Text("サブブック:")
-                .font(.system(size: 11))
-                .foregroundStyle(p.text3)
-            Menu {
-                ForEach(Array(model.subbookTitles.enumerated()), id: \.offset) { i, title in
-                    Button {
-                        model.subbookIndex = i
-                        model.searchNow()
-                    } label: {
-                        Text(title)
-                    }
-                }
-            } label: {
-                HStack(spacing: 3) {
-                    Text(current)
-                    Image(systemName: "chevron.down")
-                }
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(model.subbookIndex != 0 ? p.accent : p.text2)
-                .padding(.horizontal, DS.sp8)
-                .frame(height: 22)
-                .background(Capsule().fill(p.surface))
-                .overlay(Capsule().stroke(p.hairline, lineWidth: 1))
-                .contentShape(Capsule())
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("サブブック: \(current)")
-            .accessibilityHint("サブブックを切り替え")
-        }
-    }
-
-    private func dictMenuButton(_ candidate: Candidate, _ hit: Hit, palette p: DSPalette) -> some View {
-        Button {
-            showDictMenu.toggle()
-        } label: {
-            HStack(spacing: 4) {
-                Text(hit.dictTitle)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(p.accent)
-                    .lineLimit(1)
-                if candidate.hits.count > 1 {
-                    Text("\(candidate.hits.count)冊")
-                        .font(.system(size: DS.caption))
-                        .foregroundStyle(p.text3)
-                        .lineLimit(1)
-                }
-                Image(systemName: "chevron.down")
-                    .font(.system(size: DS.caption))
-                    .foregroundStyle(p.text3)
-            }
-            .padding(.horizontal, DS.sp12)
-            .frame(height: 26)
-            .background(
-                RoundedRectangle(cornerRadius: 999, style: .continuous)
-                    .fill(p.surface)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 999, style: .continuous)
-                    .stroke(p.hairline, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 999, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("辞書: \(hit.dictTitle)")
-        .popover(isPresented: $showDictMenu, arrowEdge: .bottom) {
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(candidate.hits, id: \.dictTitle) { h in
-                        Button {
-                            selectedDict = h.dictTitle
-                            showDictMenu = false
-                        } label: {
-                            HStack(spacing: DS.sp8) {
-                                Text(h.dictTitle)
-                                    .font(.system(size: DS.body))
-                                    .foregroundStyle(p.text)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                                if (selectedDict ?? candidate.hits.first?.dictTitle) == h.dictTitle {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: DS.caption, weight: .semibold))
-                                        .foregroundStyle(p.accent)
-                                }
-                            }
-                            .padding(.horizontal, DS.sp12)
-                            .padding(.vertical, DS.sp8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(h.dictTitle)
-                    }
-                }
-            }
-            .frame(width: 280)
-            .frame(maxHeight: 320)
-            .background(p.surface)
-        }
-    }
-
     private func backButton(_ p: DSPalette) -> some View {
         Button {
             goBack()
@@ -992,50 +867,59 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func readerContent(_ candidate: Candidate, _ hit: Hit, palette p: DSPalette) -> some View {
-        let refTerms = referenceTerms(hit)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: DS.sp8) {
-                    HStack(spacing: DS.sp8) {
-                        if !navStack.isEmpty { backButton(p) }
-                        dictMenuButton(candidate, hit, palette: p)
-                        Spacer(minLength: 0)
-                    }
-                    if model.subbookTitles.count > 1,
-                       hit.dictTitle == model.dicts.first(where: { $0.path == model.selected })?.title {
-                        subbookRow(palette: p)
-                    }
+    private func readerContent(_ candidate: Candidate, palette p: DSPalette) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: DS.sp8) {
+                    if !navStack.isEmpty { backButton(p) }
+                    Spacer(minLength: 0)
                 }
                 .padding(.bottom, DS.sp16)
-                Text(highlighted(
-                    cleanHeading(hit.heading),
-                    query: model.query.trimmingCharacters(in: .whitespacesAndNewlines),
-                    base: p.text,
-                    highlight: p.accent
-                ))
-                    .font(.system(size: DS.large, weight: .bold))
-                    .lineSpacing(DS.sp4)
-                    .tracking(-DS.large * 0.015)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .padding(.top, DS.sp8)
-                renderedText(
-                    hit.segments,
-                    query: model.query.trimmingCharacters(in: .whitespacesAndNewlines),
-                    highlight: p.accent,
-                    base: p.text
-                )
-                    .font(.system(size: readingMode ? max(fontSize, 15) : fontSize))
-                    .foregroundStyle(p.text)
-                    .lineSpacing(fontSize * ((readingMode ? lineHeight + 0.2 : lineHeight) - 1.0))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, DS.sp24)
-                if !refTerms.isEmpty {
-                    referenceRow(refTerms, palette: p)
-                        .padding(.top, DS.sp16)
+
+                ForEach(Array(candidate.hits.enumerated()), id: \.element.id) { index, hit in
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(hit.dictTitle)
+                            .font(.system(size: DS.caption, weight: .semibold))
+                            .foregroundStyle(p.accent)
+                            .tracking(DS.caption * 0.06)
+                        Text(highlighted(
+                            cleanHeading(hit.heading),
+                            query: model.query.trimmingCharacters(in: .whitespacesAndNewlines),
+                            base: p.text,
+                            highlight: p.accent
+                        ))
+                            .font(.system(size: DS.large, weight: .bold))
+                            .lineSpacing(DS.sp4)
+                            .tracking(-DS.large * 0.015)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, DS.sp8)
+                        renderedText(
+                            hit.segments,
+                            query: model.query.trimmingCharacters(in: .whitespacesAndNewlines),
+                            highlight: p.accent,
+                            base: p.text
+                        )
+                            .font(.system(size: readingMode ? max(fontSize, 15) : fontSize))
+                            .foregroundStyle(p.text)
+                            .lineSpacing(fontSize * ((readingMode ? lineHeight + 0.2 : lineHeight) - 1.0))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, DS.sp24)
+                        let refs = referenceTerms(hit)
+                        if !refs.isEmpty {
+                            referenceRow(refs, palette: p)
+                                .padding(.top, DS.sp12)
+                        }
+                    }
+                    if index < candidate.hits.count - 1 {
+                        Rectangle()
+                            .fill(p.hairline)
+                            .frame(height: 1)
+                            .padding(.vertical, DS.sp24)
+                    }
                 }
+
                 if !model.backlinks.isEmpty {
                     HStack(spacing: DS.sp8) {
                         Text("参照元:")
@@ -1055,7 +939,9 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, DS.sp16)
                 }
-                actionRow(hit, palette: p)
+                if let first = candidate.hits.first {
+                    actionRow(first, palette: p)
+                }
             }
             .frame(maxWidth: 660, alignment: .leading)
             .padding(.top, DS.sp40)
@@ -1064,8 +950,8 @@ struct ContentView: View {
             .frame(maxWidth: .infinity)
         }
         .background(p.surface)
-        .task(id: hit.dictTitle + "|" + hit.heading) {
-            model.loadBacklinks(for: NoteWriter.normalizedHeading(hit.heading))
+        .task(id: candidate.heading) {
+            model.loadBacklinks(for: candidate.heading)
         }
     }
 
@@ -1211,8 +1097,8 @@ struct ContentView: View {
             emptyState("語を入力して検索", palette: p)
         } else if model.hits.isEmpty {
             noHitPanel(p)
-        } else if let candidate = currentCandidate, let hit = currentHit {
-            readerContent(candidate, hit, palette: p)
+        } else if let candidate = currentCandidate {
+            readerContent(candidate, palette: p)
         } else {
             emptyState("", palette: p)
         }
