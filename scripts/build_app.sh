@@ -8,7 +8,7 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 
 APP_NAME="Quirel"
 PRODUCT_NAME="DictApp"
-VERSION="1.33.0"
+VERSION="2.0.0"
 BUILD_NUMBER="1"
 BUNDLE_ID="local.hermes.quirel"
 APP_BUNDLE="${ROOT_DIR}/build/${APP_NAME}.app"
