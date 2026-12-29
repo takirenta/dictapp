@@ -63,7 +63,7 @@ EPWING 辞書ビューアの新しい macOS アプリです。UI は SwiftUI、E
 - 「アップデートを確認…」: GitHub Releases の最新タグを照会（自動更新はしません）
 - 「ヘルプ」: README を開く
 - VoiceOver 用のアクセシビリティラベル（タブ・辞書チップ・候補行・パレット行）
-- テスト: `cd app && swift test`（9件）／`cd core && cargo test --release`（8件）
+- テスト: `cd app && swift test`（11件）／`cd core && cargo test --release`（8件）
 
 ## 既知の制限
 
@@ -100,7 +100,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release
 
 このコマンドはバンドル化されていない実行ファイル `app/.build/release/DictApp` を生成します。
 
-DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-1.11.0-beta.dmg` を生成します。
+DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-2.0.0.dmg` を生成します。
 
 ```sh
 bash scripts/make_dmg.sh
