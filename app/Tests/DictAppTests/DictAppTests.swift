@@ -129,7 +129,7 @@ final class DictAppTests: XCTestCase {
     func testGaijiTablesJSONCoversEncyclopediaMacron() throws {
         // Bundled EBMac-derived gaiji tables must map the 世界大百科 E1 code to ē (dēmokratia).
         let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Resources/GaijiTables.json")
         let data = try Data(contentsOf: url)
         let obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
