@@ -424,6 +424,40 @@ int gaiji_png(void *vh, int wide, int code, char *out, int outsz) {
     return (int)png_len;
 }
 
+int gaiji_font_list(void *vh, int *out, int max) {
+    Handle *h = vh;
+    EB_Font_Code list[EB_MAX_FONTS];
+    int count = 0;
+    if (!h || !out || max <= 0) return -1;
+    if (eb_font_list(&h->book, list, &count) != EB_SUCCESS) return -2;
+    int n = count < max ? count : max;
+    for (int i = 0; i < n; i++) out[i] = list[i];
+    return n;
+}
+
+/// Like gaiji_png but with an explicit EB font (0=16,1=24,2=30,3=48).
+int gaiji_png_font(void *vh, int font_code, int wide, int code, char *out, int outsz) {
+    Handle *h = vh;
+    if (!h || !out || outsz <= 0 || code < 0) return -1;
+    EB_Book *book = &h->book;
+    if (eb_set_font(book, (EB_Font_Code)font_code) != EB_SUCCESS) return -8;
+    int width = 0;
+    EB_Error_Code err = wide ? eb_wide_font_width(book, &width) : eb_narrow_font_width(book, &width);
+    if (err != EB_SUCCESS || width <= 0) return -3;
+    int height = 0;
+    if (eb_font_height2((EB_Font_Code)font_code, &height) != EB_SUCCESS || height <= 0) return -4;
+    char bitmap[EB_SIZE_WIDE_FONT_48];
+    err = wide ? eb_wide_font_character_bitmap(book, code, bitmap)
+               : eb_narrow_font_character_bitmap(book, code, bitmap);
+    if (err != EB_SUCCESS) return -5;
+    char png[4096];
+    size_t png_len = 0;
+    if (eb_bitmap_to_png(bitmap, width, height, png, &png_len) != EB_SUCCESS) return -6;
+    if (png_len == 0 || png_len > (size_t)outsz) return -7;
+    memcpy(out, png, png_len);
+    return (int)png_len;
+}
+
 void book_close(void *vh) {
     Handle *h = vh;
     if (!h) return;

@@ -14,6 +14,10 @@ fn main() {
     init().expect("init");
     let book = Book::open(&args[1]).expect("open book");
     book.select(0).expect("select subbook 0");
+    let font_env: Option<i32> = std::env::var("GAIJI_FONT").ok().and_then(|v| v.parse().ok());
+    if font_env.is_some() || std::env::var("GAIJI_FONTS").is_ok() {
+        eprintln!("fonts available: {:?}", book.fonts());
+    }
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
@@ -29,9 +33,14 @@ fn main() {
             None => continue,
         };
         let w = if wide { 1 } else { 0 };
-        match book.gaiji_png(wide, code) {
+        let res = match font_env {
+            Some(fc) => book.gaiji_png_font(fc, wide, code),
+            None => book.gaiji_png(wide, code),
+        };
+        match res {
             Ok(png) => {
-                let path = format!("{}/{}_{}.png", out_dir, w, code);
+                let suffix = match font_env { Some(fc) => format!("_f{}", fc), None => String::new() };
+                let path = format!("{}/{}_{}{}.png", out_dir, w, code, suffix);
                 let _ = std::fs::write(&path, &png);
                 writeln!(out, "ok {} {} {} {:?}", w, code, png.len(), &png[..png.len().min(4)]).ok();
             }

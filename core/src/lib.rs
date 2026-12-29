@@ -24,6 +24,8 @@ mod ffi {
             ctx: *mut c_void,
         ) -> c_int;
         pub fn gaiji_png(h: *mut c_void, wide: c_int, code: c_int, out: *mut c_char, outsz: c_int) -> c_int;
+        pub fn gaiji_font_list(h: *mut c_void, out: *mut c_int, max: c_int) -> c_int;
+        pub fn gaiji_png_font(h: *mut c_void, font_code: c_int, wide: c_int, code: c_int, out: *mut c_char, outsz: c_int) -> c_int;
         pub fn book_close(h: *mut c_void);
     }
 }
@@ -158,6 +160,26 @@ impl Book {
         if n < 0 {
             return Err(format!("gaiji_png failed: {n}"));
         }
+        buf.truncate(n as usize);
+        Ok(buf)
+    }
+
+    /// Available EB font codes (0=16px, 1=24px, 2=30px, 3=48px).
+    pub fn fonts(&self) -> Vec<i32> {
+        let mut buf = [0i32; 8];
+        let n = unsafe { ffi::gaiji_font_list(self.h, buf.as_mut_ptr(), 8) };
+        if n <= 0 { return vec![]; }
+        buf[..n as usize].to_vec()
+    }
+
+    /// Gaiji glyph PNG using a specific EB font code.
+    pub fn gaiji_png_font(&self, font_code: i32, wide: bool, code: u32) -> Result<Vec<u8>, String> {
+        let mut buf = vec![0u8; 4096];
+        let n = unsafe {
+            ffi::gaiji_png_font(self.h, font_code, if wide { 1 } else { 0 }, code as c_int,
+                                buf.as_mut_ptr() as *mut c_char, buf.len() as c_int)
+        };
+        if n < 0 { return Err(format!("gaiji_png_font failed: {n}")); }
         buf.truncate(n as usize);
         Ok(buf)
     }
