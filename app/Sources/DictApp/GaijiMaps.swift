@@ -235,8 +235,11 @@ enum GaijiMaps {
 
     private static func bundledTable(forTitle title: String) -> (narrow: [Int: String], wide: [Int: String])? {
         guard let b = bundled else { return nil }
-        for rule in b.rules where title.contains(rule.match) {
-            if let t = b.tables[rule.table] { return t }
+        for rule in b.rules {
+            let matched = rule.match.hasPrefix("=")
+                ? title == String(rule.match.dropFirst())
+                : title.contains(rule.match)
+            if matched, let t = b.tables[rule.table] { return t }
         }
         return b.generic
     }
