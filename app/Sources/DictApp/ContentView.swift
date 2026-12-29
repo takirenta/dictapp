@@ -3,6 +3,21 @@ import AppKit
 import Foundation
 import UniformTypeIdentifiers
 
+private func refTerm(_ raw: String) -> String {
+    let pieces = raw.components(separatedBy: CharacterSet(charactersIn: "／/・,"))
+    for piece in pieces {
+        let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+        var term = trimmed
+        if let a = trimmed.range(of: "【"),
+           let b = trimmed.range(of: "】", range: a.upperBound..<trimmed.endIndex) {
+            term = String(trimmed[a.upperBound..<b.lowerBound])
+        }
+        term = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !term.isEmpty { return term }
+    }
+    return ""
+}
+
 private func renderedText(
     _ segments: [Segment],
     query: String = "",
@@ -12,12 +27,28 @@ private func renderedText(
     var t = Text("")
     for s in segments {
         switch s {
-        case .text(let str), .ref(let str):
+        case .text(let str):
             if !query.isEmpty, let highlight {
                 t = t + Text(highlighted(str, query: query, base: base, highlight: highlight))
             } else {
                 t = t + Text(str)
             }
+        case .ref(let str):
+            var a: AttributedString
+            if !query.isEmpty, let highlight {
+                a = highlighted(str, query: query, base: highlight, highlight: highlight)
+            } else {
+                a = AttributedString(str)
+            }
+            let term = refTerm(str)
+            if !term.isEmpty,
+               let q = term.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+               let url = URL(string: "dictapp://term?q=\(q)") {
+                a.link = url
+                a.foregroundColor = highlight ?? base
+                a.underlineStyle = Text.LineStyle.single
+            }
+            t = t + Text(a)
         case .image(let data):
             if let img = NSImage(data: data) {
                 let natural = img.size
@@ -863,13 +894,7 @@ struct ContentView: View {
             guard case .ref(let raw) = segment else { continue }
             let pieces = raw.components(separatedBy: CharacterSet(charactersIn: "／/・,"))
             for piece in pieces {
-                let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
-                var term = trimmed
-                if let a = trimmed.range(of: "【"),
-                   let b = trimmed.range(of: "】", range: a.upperBound..<trimmed.endIndex) {
-                    term = String(trimmed[a.upperBound..<b.lowerBound])
-                }
-                term = term.trimmingCharacters(in: .whitespacesAndNewlines)
+                let term = refTerm(piece)
                 if !term.isEmpty && seen.insert(term).inserted {
                     terms.append(term)
                 }
@@ -980,6 +1005,14 @@ struct ContentView: View {
             .frame(maxWidth: .infinity)
         }
         .background(p.surface)
+        .environment(\.openURL, OpenURLAction { url in
+            guard url.scheme == "dictapp", url.host == "term",
+                  let term = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                      .queryItems?.first(where: { $0.name == "q" })?.value,
+                  !term.isEmpty else { return .systemAction }
+            jumpToTerm(term)
+            return .handled
+        })
         .task(id: candidate.heading) {
             model.loadBacklinks(for: candidate.heading)
         }
