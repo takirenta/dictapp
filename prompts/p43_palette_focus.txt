@@ -1,0 +1,32 @@
+# Task: fix the ⌃⌥K palette — it must keep keyboard focus and show results
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/Palette.swift`. Do NOT touch other files.
+
+## Context (bug report)
+- Pressing ⌃⌥K opens the floating panel, but typing does not reach it: no candidates appear in the panel and
+  the main dictionary window takes focus ("フロートのなかで結果が出なくて辞書にフォーカスがうつる").
+- `PaletteController.show()` (~line 318) ends with `panel.makeKeyAndOrderFront(nil)` followed by
+  `NSApp.activate(ignoringOtherApps: true)` — the app activation gives key status to the main window and steals it
+  from the `.nonactivatingPanel`.
+- `PaletteView` sets `@FocusState queryFocused` only inside `.onAppear` (~line 400) — onAppear fires only the first
+  time the panel is created, so on the 2nd+ show the text field is never focused.
+
+## Requirements
+1. `PaletteController.show()`:
+   - REMOVE `NSApp.activate(ignoringOtherApps: true)` (the panel is `NSPanel` with `.nonactivatingPanel` +
+     `canBecomeKey == true`, so it can be key while the app stays inactive).
+   - After positioning: `panel.makeKeyAndOrderFront(nil)` and `panel.makeKey()`.
+   - Do not touch the selection-text prefill logic.
+2. Focus on every show: add to `PaletteModel` something like `@Published var focusTick = 0` (or a passthrough
+   subject) and in `PaletteController.show()` (after `reset()`) increment it. In `PaletteView` add
+   `.onReceive(model.$focusTick.dropFirst())` (or `.onChange(of: model.focusTick)`) → `DispatchQueue.main.async { queryFocused = true }`.
+   Keep the `.onAppear` initial focus as is.
+3. Make sure `PaletteView` still closes on Esc / accepts Return (existing `handleKey`); do not change those paths.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test    # 11 passing
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "fix: palette keeps key focus (no app activation, refocus on each show)"`.
+Report: diff stat, build tail, commit hash, deviations.

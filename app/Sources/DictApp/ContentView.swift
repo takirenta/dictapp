@@ -54,6 +54,9 @@ private func renderedText(
                 let natural = img.size
                 if natural.width <= 24 && natural.height <= 24 {
                     img.size = NSSize(width: 14, height: 14)   // gaiji glyph
+                    // Template rendering so the glyph follows the text colour (visible in dark mode).
+                    t = t + Text(Image(nsImage: img).renderingMode(.template))
+                    continue
                 } else {
                     // MDict figures: shrink to a readable inline width
                     let maxW: CGFloat = 180

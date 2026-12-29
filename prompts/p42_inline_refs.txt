@@ -1,0 +1,66 @@
+# Task: make inline cross-references inside the body clickable (jump to the term)
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/ContentView.swift`. Do NOT touch other files.
+
+## Context
+- `ContentView.swift` top: `private func renderedText(_ segments:, query:, highlight:, base:) -> Text` turns
+  `.text/.ref` into highlighted `Text` runs and `.image` into inline `Text(Image(...))`.
+  `.ref(str)` is the flattening of a libeb `[[R:…]]` reference (e.g. `みん‐しゅ【民主】`).
+- `referenceTerms(_ hit:)` (~line 836) extracts chip terms from `.ref` segments: split on `／ / ・ ,`,
+  if a piece has `【…】` take its inside, else the trimmed piece.
+- `jumpToTerm(_ term: String)` (exists, ~line 927) pushes the nav snapshot and calls `model.jumpToTerm(term)`
+  (prefix search, fullText off). `goBack()`/`⌘[`/swipe already use it.
+- The reader content is built in `readerContent(_ candidate:palette:)` (~line 995) inside a `ScrollView`.
+
+## Requirements
+
+### 1. helper `refTerm`
+- Add `private func refTerm(_ raw: String) -> String`: for the first non-empty piece of `raw` split on
+  `CharacterSet(charactersIn: "／/・,")` → if it contains `【…】` return the inside, else the trimmed piece
+  (same rules as `referenceTerms`). Refactor `referenceTerms` to call it per piece (no behaviour change).
+
+### 2. clickable `.ref` runs in renderedText
+- Change the `.ref(str)` case to build an `AttributedString`:
+  ```swift
+  case .ref(let str):
+      var a = (!query.isEmpty, highlight != nil)
+          ? highlighted(str, query: query, base: highlight ?? base, highlight: highlight!)
+          : AttributedString(str)
+      let term = refTerm(str)
+      if !term.isEmpty,
+         let q = term.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+         let url = URL(string: "dictapp://term?q=\(q)") {
+          a.link = url
+          a.foregroundColor = highlight ?? base
+          a.underlineStyle = .single
+      }
+      t = t + Text(a)
+  ```
+  (Keep `.text` behaviour exactly as before.)
+- `renderedText` is a top-level private func in this file — `refTerm` must also be top-level (or move both into a
+  small helper enum) so `renderedText` can call it.
+
+### 3. handle the custom URL inside the app
+- On the reader `ScrollView` in `readerContent` add:
+  ```swift
+  .environment(\.openURL, OpenURLAction { url in
+      guard url.scheme == "dictapp", url.host == "term",
+            let term = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "q" })?.value,
+            !term.isEmpty else { return .systemAction }
+      jumpToTerm(term)
+      return .handled
+  })
+  ```
+  (so the link never round-trips through LaunchServices / `.onOpenURL`).
+
+### 4. palette preview (optional, only if trivial)
+- If `Palette.swift` reuses `renderedText` — it does not (separate code); skip.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test    # 11 passing
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: clickable inline cross-references in the body"`.
+Report: diff stat, build tail, commit hash, deviations.

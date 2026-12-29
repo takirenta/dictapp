@@ -798,6 +798,7 @@ final class DictModel: ObservableObject {
         defer { ebLock.unlock() }
         let h = book_open(bookPath)
         defer { if let h { book_close(h) } }
+        if let h { _ = book_select(h, 0) }
         var out: [Hit] = []
         for line in text.split(separator: "\n") {
             let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)

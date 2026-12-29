@@ -1,0 +1,45 @@
+# Task: full-text hits keep gaiji glyphs (phonetic symbols) and ref segments
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/DictModel.swift`. Do NOT touch other files.
+
+## Context
+- `searchFullText(dbPath:query:limit:title:)` (nonisolated static, ~line 790) gets `heading\tbody` lines from
+  `ft_search_c` and builds `Hit(segments: [.text(stripGaijiMarkers(body))])` — it strips `[[G:w:c]]` gaiji markers, so
+  EPWING phonetic symbols (gaiji bitmaps) vanish in full-text results (e.g. ジーニアス "dimkrsi").
+- `segments(from:book:)` (nonisolated static, ~line 958) already splits a libeb body string into `.text/.ref/.image`
+  (gaiji → `gaiji_png` bitmap via the book handle). It must be called with a live `book_open` handle.
+- libeb is not thread-safe: all libeb calls go through `DictModel.ebLock` (NSLock).
+- `searchFullText` call sites: ~line 410 (single-dict full-text, `path` in scope) and ~line 529 (all-dict full-text
+  loop, `d.path` in scope).
+- FTS index bodies contain `[[G:..]]` and `[[R:...]]` markers (indexes built with the hookset).
+- `stripLeadingHeading(_:heading:)` removes the duplicated first line (compares plain text).
+
+## Requirements
+1. Change the signature to
+   `nonisolated static func searchFullText(dbPath: String, query: String, limit: Int32, title: String, bookPath: String) -> [Hit]`
+   and update both call sites to pass the EPWING book path (`path` / `d.path`).
+2. In the function, after parsing the lines:
+   - `let heading = stripGaijiMarkers(parts[0])` (keep)
+   - open the book ONCE around the loop:
+     ```swift
+     ebLock.lock()
+     defer { ebLock.unlock() }
+     let h = book_open(bookPath)
+     defer { if let h { book_close(h) } }
+     ```
+     then for each row:
+     - if `h != nil`: `var segs = segments(from: parts[1], book: h!)`; if the first segment is `.text(t)` and
+       `t.trimmingCharacters(in: .whitespacesAndNewlines) == heading` → drop that first segment (the leading heading
+       duplication); use `segs` for the `Hit`.
+     - else (open failed): fallback to the old behaviour `[.text(stripLeadingHeading(stripGaijiMarkers(parts[1]), heading: heading))]`.
+   - Note: `ft_search_c` must be called BEFORE taking `ebLock` (it is a SQLite call, not libeb) — keep the fetch at the
+     top, then lock only for the book open/segments/close.
+3. `stripGaijiMarkers(parts[0])` for heading stays; body no longer uses `stripGaijiMarkers` when the book is open.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test    # 11 passing
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: full-text hits rebuild gaiji images and ref segments"`.
+Report: diff stat, build tail, commit hash, deviations.
