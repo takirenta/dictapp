@@ -368,6 +368,16 @@ final class DictModel: ObservableObject {
         search()
     }
 
+    /// Jump to a related term: heading prefix search, never full-text.
+    func jumpToTerm(_ term: String) {
+        searchTask?.cancel()
+        method = 0
+        fullText = false
+        query = term
+        searchTask?.cancel()
+        searchNow()
+    }
+
     func search() {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         searchGeneration &+= 1

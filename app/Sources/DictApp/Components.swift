@@ -123,10 +123,16 @@ struct CandidateRowView: View {
                             .background(Capsule().fill(palette.accentSoft))
                     }
                 }
-                Text(highlighted(snippet, query: query, base: palette.text3, highlight: palette.accent))
-                    .font(.system(size: DS.caption))
-                    .lineLimit(1)
-                    .multilineTextAlignment(.leading)
+                HStack(spacing: DS.sp8) {
+                    Text(highlighted(snippet, query: query, base: palette.text3, highlight: palette.accent))
+                        .font(.system(size: DS.caption)).lineLimit(1)
+                    Spacer(minLength: DS.sp8)
+                    Text(candidate.hits.first?.dictTitle ?? "")
+                        .font(.system(size: 10))
+                        .foregroundStyle(palette.text3)
+                        .lineLimit(1).truncationMode(.tail)
+                        .frame(maxWidth: 120, alignment: .trailing)
+                }
             }
             .padding(.vertical, DS.sp12)
             .padding(.horizontal, DS.sp16)
@@ -256,38 +262,6 @@ struct HistoryRowView: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(palette.hairline).frame(height: 1)
         }
-    }
-}
-
-struct DictChipView: View {
-    let title: String
-    let selected: Bool
-    let palette: DSPalette
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: DS.caption, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? palette.accent : palette.text2)
-                .lineLimit(1)
-                .padding(.horizontal, DS.sp12)
-                .frame(height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: 999, style: .continuous)
-                        .fill(selected ? palette.accentSoft : (hovering ? palette.rowHover : palette.surface))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 999, style: .continuous)
-                        .stroke(selected ? palette.accent.opacity(0.6) : palette.hairline, lineWidth: 1)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 999, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .accessibilityLabel(selected ? "\(title)（選択中）" : title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
