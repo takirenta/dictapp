@@ -477,7 +477,7 @@ final class DictModel: ObservableObject {
                 let heading = Self.stripGaijiMarkers(String(cString: hb))
                 let body = Self.stripLeadingHeading(String(cString: tb), heading: heading)
                 out.append(Hit(heading: heading,
-                               segments: Self.segments(from: body, book: h),
+                               segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: title)),
                                dictTitle: title))
             }
         }
@@ -806,7 +806,7 @@ final class DictModel: ObservableObject {
             let heading = stripGaijiMarkers(parts[0])
             let segs: [Segment]
             if let h {
-                var parsed = segments(from: parts[1], book: h)
+                var parsed = segments(from: parts[1], book: h, gaiji: GaijiMaps.narrow(forTitle: title))
                 if let first = parsed.first, case .text(let t) = first,
                    t.trimmingCharacters(in: .whitespacesAndNewlines) == heading {
                     parsed.removeFirst()
@@ -894,7 +894,7 @@ final class DictModel: ObservableObject {
                         let heading = Self.stripGaijiMarkers(String(cString: hb))
                         let body = Self.stripLeadingHeading(String(cString: tb), heading: heading)
                         out.append(Hit(heading: heading,
-                                       segments: Self.segments(from: body, book: h),
+                                       segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: dictTitle)),
                                        dictTitle: dictTitle))
                         added += 1
                     }
@@ -970,7 +970,7 @@ final class DictModel: ObservableObject {
 
     /// Split libeb text into plain text, references, and gaiji images.
     /// Markers: [[G:<wide>:<code>]] and [[R:...]].
-    nonisolated static func segments(from text: String, book: UnsafeMutableRawPointer) -> [Segment] {
+    nonisolated static func segments(from text: String, book: UnsafeMutableRawPointer, gaiji: [Int: String]? = nil) -> [Segment] {
         var out: [Segment] = []
         var rest = text[...]
         while true {
@@ -997,6 +997,11 @@ final class DictModel: ObservableObject {
             if isGaiji {
                 let parts = payload.split(separator: ":")
                 if parts.count == 2, let wide = Int32(parts[0]), let code = Int32(parts[1]) {
+                    if wide == 0, let gaiji, let mapped = gaiji[Int(code)] {
+                        out.append(.text(mapped))
+                        rest = rest[rest.index(endStart, offsetBy: 2)...]
+                        continue
+                    }
                     var buf = [CChar](repeating: 0, count: 32768)
                     let n = buf.withUnsafeMutableBufferPointer { p in
                         gaiji_png(book, wide, code, p.baseAddress, Int32(p.count))
