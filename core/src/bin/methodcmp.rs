@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop, unused_mut)]
 use dictcore::{init, scan_books, Book};
 use std::collections::HashSet;
 

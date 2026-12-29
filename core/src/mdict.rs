@@ -614,7 +614,7 @@ fn header_title(path: &Path) -> Option<String> {
     }
     let mut buf = vec![0u8; size];
     f.read_exact(&mut buf).ok()?;
-    let text = if buf.len() >= 2 && buf.len() % 2 == 0 {
+    let text = if buf.len() >= 2 && buf.len().is_multiple_of(2) {
         let units: Vec<u16> = buf.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         String::from_utf16(&units).ok().filter(|s| s.contains("Dictionary"))
     } else {
