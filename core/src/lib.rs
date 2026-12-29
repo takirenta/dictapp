@@ -483,6 +483,7 @@ pub fn scan_books(root: &str) -> Vec<String> {
 
 /// C entry for Swift: writes "path\ttitle\n" lines (UTF-8) into out; returns book count.
 #[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub extern "C" fn scan_books_c(root: *const c_char, out: *mut c_char, outsz: c_int) -> c_int {
     let Ok(root) = (unsafe { CStr::from_ptr(root) }).to_str() else { return -1 };
     init().ok();
@@ -499,7 +500,7 @@ pub extern "C" fn scan_books_c(root: *const c_char, out: *mut c_char, outsz: c_i
     let n = bytes.len().min(outsz.max(0) as usize);
     unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), out as *mut u8, n);
-        *out.add(n as usize) = 0;
+        *out.add(n) = 0;
     }
     count
 }
@@ -541,6 +542,7 @@ fn ft_sanitize_field(s: &str) -> String {
 /// `db_path`. Returns the number of indexed entries (>= 0), or -1 on error
 /// with a NUL-terminated message written to `err`.
 #[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub extern "C" fn ft_build_c(
     book_path: *const c_char,
     db_path: *const c_char,
@@ -566,6 +568,7 @@ pub extern "C" fn ft_build_c(
 /// and truncated only at a complete line boundary. Returns the hit count
 /// (>= 0), or -1 on error.
 #[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub extern "C" fn ft_search_c(
     db_path: *const c_char,
     query: *const c_char,
@@ -609,6 +612,7 @@ pub extern "C" fn ft_search_c(
 /// truncated only at a complete line boundary. Returns the hit count (>= 0),
 /// or -1 on error.
 #[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub extern "C" fn ft_backlinks_c(
     db_path: *const c_char,
     term: *const c_char,
@@ -667,6 +671,7 @@ fn mdict_write_lines(out: *mut c_char, outsz: c_int, buf: &str) {
 /// and truncated only at a complete line boundary. Returns the hit count
 /// (>= 0), or -1 on error.
 #[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub extern "C" fn mdict_search_c(
     mdx_path: *const c_char,
     query: *const c_char,
@@ -698,6 +703,7 @@ pub extern "C" fn mdict_search_c(
 /// NUL-terminated and truncated only at a complete line boundary. Returns the
 /// file count (>= 0), or -1 on error.
 #[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub extern "C" fn mdict_scan_c(
     root: *const c_char,
     out: *mut c_char,
@@ -724,6 +730,7 @@ pub extern "C" fn mdict_scan_c(
 /// -1 is returned. Returns the byte count (>= 0), or -1 on error / too-small
 /// buffer.
 #[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub extern "C" fn mdict_resource_c(
     mdx_path: *const c_char,
     res_name: *const c_char,

@@ -246,7 +246,7 @@ fn decode_entities(s: &str) -> String {
         let marker_pos = rest.find("[[I:");
         let amp_pos = rest.find('&');
         match (marker_pos, amp_pos) {
-            (Some(m), a) if a.map_or(true, |p| m < p) => {
+            (Some(m), a) if a.is_none_or(|p| m < p) => {
                 out.push_str(&rest[..m]);
                 let marker = &rest[m..];
                 if let Some(rel) = marker[4..].find("]]") {

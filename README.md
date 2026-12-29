@@ -66,7 +66,7 @@ EPWING 辞書ビューアの新しい macOS アプリです。UI は SwiftUI、E
 - 「アップデートを確認…」: GitHub Releases の最新タグを照会（自動更新はしません）
 - 「ヘルプ」: README を開く
 - VoiceOver 用のアクセシビリティラベル（タブ・辞書チップ・候補行・パレット行）
-- テスト: `cd app && swift test`（12件）／`cd core && cargo test --release`（8件）
+- テスト: `cd app && swift test`（15件）／`cd core && cargo test --release`（8件）
 
 ## 既知の制限
 
@@ -103,7 +103,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release
 
 このコマンドはバンドル化されていない実行ファイル `app/.build/release/DictApp` を生成します。
 
-DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/Quirel-1.28.0-beta.dmg` を生成します。
+DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/Quirel-1.29.0-beta.dmg` を生成します。
 
 ```sh
 bash scripts/make_dmg.sh
@@ -158,3 +158,9 @@ MDict（.mdx）は `~/Dictionaries/mdict_extracted` に展開して置きます�
 ## ライセンス
 
 本アプリの独自コード（SwiftUI アプリおよび Rust コア）に加え、EPWING 処理に libeb（BSD-3-Clause ライセンス）を静的リンクしています。各ライブラリのライセンス条件に従ってください。
+
+## 技術メモ
+
+- バンドルIDは `local.hermes.dictapp`、全文索引は `~/Library/Application Support/DictApp/ft/` のまま（旧名 DictApp 時代の設定・索引をそのまま引き継ぐため意図的に変更していない）
+- 参照元（バックリンク）は3文字未満の語では表示しない: 本文の LIKE 全走査が全EPWINGインデックス（130冊規模）に及ぶため
+- 語釈の並び順設定（既定／辞書名順／任意）はパレットのプレビューにも適用される

@@ -89,6 +89,43 @@ final class DictAppTests: XCTestCase {
         XCTAssertTrue(runs.allSatisfy { $0.backgroundColor == nil })
     }
 
+    func testQueryVariantsHandlesWidthCaseKanaAndSpace() {
+        XCTAssertTrue(DictModel.queryVariants("でもくらしー").contains("デモクラシー"))
+        XCTAssertTrue(DictModel.queryVariants("ﾃﾞﾓｸﾗｼｰ").contains("デモクラシー"))
+        XCTAssertTrue(DictModel.queryVariants("Democracy").contains("democracy"))
+        XCTAssertTrue(DictModel.queryVariants("ゼロ ウェイスト").contains("ゼロウェイスト"))
+        XCTAssertEqual(DictModel.queryVariants("民主主義").first, "民主主義")
+    }
+
+    func testUserDictSanitizersKeepFormatIntact() {
+        XCTAssertEqual(UserDict.sanitizeHeading("因子\n別行"), "因子 別行")
+        XCTAssertEqual(UserDict.sanitizeBody("a\n## 見出し\nb"), "a\n ## 見出し\nb")
+        XCTAssertEqual(UserDict.sanitizeBody("# title: X"), " # title: X")
+        XCTAssertEqual(UserDict.sanitizeBody("普通の本文\n2行目"), "普通の本文\n2行目")
+    }
+
+    func testSortHitsForDisplayOrderModes() {
+        let d = UserDefaults.standard
+        let savedMode = d.string(forKey: "dictOrder")
+        let savedList = d.stringArray(forKey: "dictOrderList")
+        defer {
+            if let m = savedMode { d.set(m, forKey: "dictOrder") } else { d.removeObject(forKey: "dictOrder") }
+            if let l = savedList { d.set(l, forKey: "dictOrderList") } else { d.removeObject(forKey: "dictOrderList") }
+        }
+        let hits = [
+            Hit(heading: "x", segments: [.text("a")], dictTitle: "広辞苑第六版"),
+            Hit(heading: "x", segments: [.text("b")], dictTitle: "百科事典X"),
+            Hit(heading: "x", segments: [.text("c")], dictTitle: "三省堂　スーパー大辞林"),
+        ]
+        d.set("custom", forKey: "dictOrder")
+        d.set(["百科事典X", "広辞苑第六版"], forKey: "dictOrderList")
+        XCTAssertEqual(DictModel.sortHitsForDisplay(hits, selectedTitle: nil).map(\.dictTitle),
+                       ["百科事典X", "広辞苑第六版", "三省堂　スーパー大辞林"])
+        d.set("title", forKey: "dictOrder")
+        let byTitle = DictModel.sortHitsForDisplay(hits, selectedTitle: nil).map(\.dictTitle)
+        XCTAssertEqual(byTitle, byTitle.sorted())
+    }
+
     func testKanaTrimVariantsYieldsWordPart() {
         let variants = DictModel.kanaTrimVariants("慎莫に負えぬしんまくにおえぬ")
         XCTAssertTrue(variants.contains("慎莫に負えぬ"))

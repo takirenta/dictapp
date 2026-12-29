@@ -201,12 +201,6 @@ final class PaletteModel: ObservableObject {
         }
     }
 
-    private static func dictRank(_ title: String) -> Int {
-        let prefs = ["広辞苑", "大辞林", "大辞泉", "明鏡", "新辞林", "新明解"]
-        for (i, key) in prefs.enumerated() where title.contains(key) { return i }
-        return prefs.count
-    }
-
     private static func makeCandidates(from hits: [Hit], query: String) -> [PaletteCandidate] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var order: [String] = []
@@ -229,7 +223,7 @@ final class PaletteModel: ObservableObject {
         return sorted.prefix(30).map { entry in
             PaletteCandidate(
                 heading: entry.heading,
-                hits: entry.hits.sorted { dictRank($0.dictTitle) < dictRank($1.dictTitle) }
+                hits: DictModel.sortHitsForDisplay(entry.hits, selectedTitle: nil)
             )
         }
     }

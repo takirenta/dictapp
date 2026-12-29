@@ -87,6 +87,26 @@ enum UserDict {
         return out
     }
 
+    /// Headings must stay on one line.
+    nonisolated static func sanitizeHeading(_ heading: String) -> String {
+        heading.replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Body lines that would be parsed as a new entry ("## …") or the file title
+    /// ("# title: …") get a leading space so appended text can never break the format.
+    nonisolated static func sanitizeBody(_ body: String) -> String {
+        body.split(separator: "\n", omittingEmptySubsequences: false).map { raw -> String in
+            let line = String(raw).replacingOccurrences(of: "\r", with: "")
+            if line.hasPrefix("## ") || line.hasPrefix("##　")
+                || line.hasPrefix("# title:") || line.hasPrefix("#title:") {
+                return " " + line
+            }
+            return line
+        }.joined(separator: "\n")
+    }
+
     /// Append one entry to `mine.usrdict` (creating it with a default title if needed).
     static func append(heading: String, body: String) throws {
         let fm = FileManager.default
@@ -94,7 +114,7 @@ enum UserDict {
         let file = (folderPath as NSString).appendingPathComponent("mine.usrdict")
         var text = (try? String(contentsOfFile: file, encoding: .utf8)) ?? "# title: マイ辞書\n"
         if !text.hasSuffix("\n") { text += "\n" }
-        text += "\n## \(heading)\n\(body)\n"
+        text += "\n## \(sanitizeHeading(heading))\n\(sanitizeBody(body))\n"
         try text.write(toFile: file, atomically: true, encoding: .utf8)
     }
 

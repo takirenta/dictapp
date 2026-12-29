@@ -93,6 +93,7 @@ final class DictModel: ObservableObject {
 
     private var initialized = false
     private var searchTask: Task<Void, Never>?
+    private var jumpFallbackTask: Task<Void, Never>?
     private var backlinkTask: Task<Void, Never>?
     private var backlinkGeneration = 0
     private var lastHits: [Hit] = []
@@ -187,19 +188,21 @@ final class DictModel: ObservableObject {
         }
     }
 
-    /// Display order of dictionary blocks inside a candidate.
-    /// "dictOrder" = "title" sorts by dictionary name; default puts the chosen dict first,
-    /// then a short preference list (広辞苑 → 大辞林 → 大辞泉 → 明鏡 …).
-    private func sortedHits(_ hits: [Hit]) -> [Hit] {
+    /// Display order of dictionary blocks inside a candidate (shared with the palette).
+    /// "dictOrder" = "title" sorts by dictionary name; "custom" uses `dictOrderList`;
+    /// default puts the chosen dictionary first, then a short preference list
+    /// (広辞苑 → 大辞林 → 大辞泉 → 明鏡 …).
+    nonisolated static func sortHitsForDisplay(_ hits: [Hit], selectedTitle: String?) -> [Hit] {
         let defaults = UserDefaults.standard
-        let mode = defaults.string(forKey: "dictOrder") ?? "default"
-        switch mode {
+        switch defaults.string(forKey: "dictOrder") ?? "default" {
         case "title":
             return hits.sorted { $0.dictTitle < $1.dictTitle }
         case "custom":
             let list = defaults.stringArray(forKey: "dictOrderList") ?? []
             func rank(_ title: String) -> Int {
-                if let i = list.firstIndex(where: { $0 == title || title.contains($0) }) { return i }
+                if let i = list.firstIndex(of: title) { return i }
+                // subbook-suffixed titles (e.g. 「…辞典（和英）」) follow their base dictionary
+                if let i = list.firstIndex(where: { title.contains($0) }) { return i }
                 return list.count
             }
             return hits.sorted { a, b in
@@ -208,26 +211,23 @@ final class DictModel: ObservableObject {
                 return a.dictTitle < b.dictTitle
             }
         default:
+            let prefs = ["広辞苑", "大辞林", "大辞泉", "明鏡", "新辞林", "新明解"]
+            func prefRank(_ title: String) -> Int {
+                if let sel = selectedTitle, title == sel { return 0 }
+                for (i, key) in prefs.enumerated() where title.contains(key) { return i + 1 }
+                return prefs.count + 1
+            }
             return hits.sorted { a, b in
-                let ra = dictRank(a.dictTitle), rb = dictRank(b.dictTitle)
+                let ra = prefRank(a.dictTitle), rb = prefRank(b.dictTitle)
                 if ra != rb { return ra < rb }
                 return a.dictTitle < b.dictTitle
             }
         }
     }
 
-    /// 0 = the dictionary chosen in the toolbar, then a short preference list, then the rest.
-    private func dictRank(_ title: String) -> Int {
-        let currentTitle: String
-        if let path = selected, let d = dicts.first(where: { $0.path == path }) {
-            currentTitle = d.title
-        } else {
-            currentTitle = "辞書を選択"
-        }
-        if title == currentTitle { return 0 }
-        let prefs = ["広辞苑", "大辞林", "大辞泉", "明鏡", "新辞林", "新明解"]
-        for (i, key) in prefs.enumerated() where title.contains(key) { return i + 1 }
-        return prefs.count + 1
+    private func sortedHits(_ hits: [Hit]) -> [Hit] {
+        let selectedTitle = selected.flatMap { path in dicts.first(where: { $0.path == path })?.title }
+        return Self.sortHitsForDisplay(hits, selectedTitle: selectedTitle)
     }
 
     func scheduleSearch() {
@@ -246,7 +246,9 @@ final class DictModel: ObservableObject {
         backlinkGeneration &+= 1
         let gen = backlinkGeneration
         let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        // Fewer than 3 characters forces a full body LIKE scan on every EPWING index (seconds of I/O),
+        // so backlinks are skipped for such short terms.
+        guard trimmed.count >= 3 else { return }
         let dbPaths = dicts
             .filter { !$0.isMDict }
             .map { Self.fullTextIndexURL(for: $0.path).path }
@@ -486,7 +488,11 @@ final class DictModel: ObservableObject {
     }
 
     /// Jump to a related term: heading prefix search, never full-text.
+    /// Some heading forms concatenate word + reading (e.g. 「○慎莫に負えぬしんまくにおえぬ」);
+    /// when nothing is found, retry with trailing kana trimmed, watching `query` so that
+    /// any user input aborts the fallback.
     func jumpToTerm(_ term: String) {
+        jumpFallbackTask?.cancel()
         searchTask?.cancel()
         method = 0
         fullText = false
@@ -495,17 +501,20 @@ final class DictModel: ObservableObject {
         searchNow()
         let variants = Self.kanaTrimVariants(term)
         guard !variants.isEmpty else { return }
-        let original = term
-        Task { @MainActor [weak self] in
+        jumpFallbackTask = Task { @MainActor [weak self] in
+            var expected = term
             try? await Task.sleep(nanoseconds: 700_000_000)
-            guard let self, self.query == original, self.hits.isEmpty else { return }
+            guard let self, !Task.isCancelled, self.query == expected, self.hits.isEmpty else { return }
             for v in variants {
+                guard !Task.isCancelled, self.query == expected, self.hits.isEmpty else { return }
+                expected = v
                 self.query = v
                 self.searchNow()
                 try? await Task.sleep(nanoseconds: 350_000_000)
-                if !self.hits.isEmpty { return }
             }
-            self.query = original
+            guard !Task.isCancelled, self.query == expected, self.hits.isEmpty else { return }
+            self.query = term
+            self.searchNow()
         }
     }
 
@@ -1019,9 +1028,9 @@ final class DictModel: ObservableObject {
         return out
     }
 
-    nonisolated static func searchAllBooks(dicts: [DictInfo], query q: String, method: Int32) -> AllSearchResult {
+    nonisolated static func searchAllBooks(dicts: [DictInfo], query q: String, method: Int32, retryVariants: Bool = true) -> AllSearchResult {
         let primary = searchAllBooksPass(dicts: dicts, query: q, method: method)
-        if !primary.hits.isEmpty { return primary }
+        if !retryVariants || !primary.hits.isEmpty { return primary }
         for v in queryVariants(q).dropFirst() {
             let r = searchAllBooksPass(dicts: dicts, query: v, method: method)
             if !r.hits.isEmpty { return r }
@@ -1134,7 +1143,7 @@ final class DictModel: ObservableObject {
         var out: [String] = []
         for prefix in prefixes {
             if Task.isCancelled { break }
-            let result = searchAllBooks(dicts: dicts, query: prefix, method: 0)
+            let result = searchAllBooks(dicts: dicts, query: prefix, method: 0, retryVariants: false)
             for hit in result.hits.prefix(200) {
                 let h = hit.heading
                 if h == q || seen.contains(h) { continue }
