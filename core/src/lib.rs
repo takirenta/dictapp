@@ -363,8 +363,18 @@ fn ft_strip_gaiji(ref_text: &str) -> String {
     out
 }
 
+/// 研究社 EPWING の参照マーカー「ＳＭＣ：Ｅ<見出し>ＳＭＣ：Ｓ」を脱がして中身だけ残す。
+fn ft_strip_smc(s: &str) -> String {
+    s.replace("ＳＭＣ：Ｅ", "")
+        .replace("ＳＭＣ：Ｓ", "")
+        .replace("ＳＭＣ:E", "")
+        .replace("ＳＭＣ:S", "")
+        .replace("SMC:E", "")
+        .replace("SMC:S", "")
+}
+
 fn ft_clean_ref_text(inner: &str) -> String {
-    let stripped = ft_strip_gaiji(inner);
+    let stripped = ft_strip_smc(&ft_strip_gaiji(inner));
     let trimmed = stripped.trim();
     let cleaned = trimmed.trim_start_matches(|c: char| {
         c.is_whitespace() || matches!(c, '→' | '⇒' | '⇔' | '➡' | '▶' | '▸')
@@ -479,6 +489,58 @@ pub fn scan_books(root: &str) -> Vec<String> {
     }
     out.sort();
     out
+}
+
+/// Extract the text after a `◇見出し` line inside `body`, up to the next ◇/¶/blank line.
+fn extract_marker_segment(body: &str, marker: &str) -> Option<String> {
+    let lines: Vec<&str> = body.split('\n').collect();
+    let idx = lines.iter().position(|l| l.trim() == marker)?;
+    let mut out: Vec<&str> = Vec::new();
+    for l in &lines[idx + 1..] {
+        let t = l.trim_start();
+        if t.is_empty() || t.starts_with('◇') || t.starts_with('¶') || t.starts_with('◆') || t.starts_with('▲') {
+            break;
+        }
+        out.push(l);
+    }
+    if out.is_empty() {
+        return None;
+    }
+    Some(out.join("\n").trim_end().to_string())
+}
+
+/// Split-entry expansion: dictionaries such as ジーニアス和英 index bare 「◇見出し」 stubs as
+/// heading hits while the real text lives inside another block (e.g. みんしゅ[民主]). Search the
+/// dictionary's own full-text index for a block containing the marker line and return the text
+/// that follows it. Returns bytes written, or -1.
+#[no_mangle]
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub extern "C" fn ft_marker_segment_c(
+    db_path: *const c_char,
+    marker: *const c_char,
+    out: *mut c_char,
+    outsz: c_int,
+) -> c_int {
+    let (Some(db), Some(marker)) = (ft_c_str(db_path), ft_c_str(marker)) else {
+        return -1;
+    };
+    let Ok(conn) = Connection::open(&db) else {
+        return -1;
+    };
+    let like = format!("%{marker}%");
+    let Ok(mut stmt) = conn.prepare("SELECT body FROM entries WHERE body LIKE ?1 LIMIT 60") else {
+        return -1;
+    };
+    let Ok(rows) = stmt.query_map(params![like], |row| row.get::<_, String>(0)) else {
+        return -1;
+    };
+    for body in rows.flatten() {
+        if let Some(seg) = extract_marker_segment(&body, &marker) {
+            ft_write_c_string(out, outsz, &seg);
+            return seg.len().min(c_int::MAX as usize) as c_int;
+        }
+    }
+    -1
 }
 
 /// C entry for Swift: writes "path\ttitle\n" lines (UTF-8) into out; returns book count.

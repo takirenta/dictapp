@@ -636,7 +636,8 @@ final class DictModel: ObservableObject {
                     _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
                 }
                 let heading = Self.stripGaijiMarkers(String(cString: hb))
-                let body = Self.stripLeadingHeading(String(cString: tb), heading: heading)
+                let raw = Self.stripLeadingHeading(String(cString: tb), heading: heading)
+                let body = Self.expandStubBody(raw, heading: heading, bookPath: path)
                 out.append(Hit(heading: heading,
                                segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: title)),
                                dictTitle: title))
@@ -922,7 +923,17 @@ final class DictModel: ObservableObject {
             }
             rest = rest[rest.index(closeStart, offsetBy: 2)...]
         }
-        return out
+        return stripSMC(out)
+    }
+
+    /// Remove 研究社 EPWING reference wrappers 「ＳＭＣ：Ｅ…ＳＭＣ：Ｓ」 (keep the inner headword).
+    nonisolated static func stripSMC(_ text: String) -> String {
+        guard text.contains("ＳＭＣ") || text.contains("SMC:") else { return text }
+        var t = text
+        for token in ["ＳＭＣ：Ｅ", "ＳＭＣ：Ｓ", "ＳＭＣ:E", "ＳＭＣ:S", "SMC:E", "SMC:S"] {
+            t = t.replacingOccurrences(of: token, with: "")
+        }
+        return t
     }
 
     /// Convert an MDict body string containing `[[I:<src>]]` markers into text and image segments.
@@ -1099,7 +1110,8 @@ final class DictModel: ObservableObject {
                             _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
                         }
                         let heading = Self.stripGaijiMarkers(String(cString: hb))
-                        let body = Self.stripLeadingHeading(String(cString: tb), heading: heading)
+                        let rawBody = Self.stripLeadingHeading(String(cString: tb), heading: heading)
+                        let body = Self.expandStubBody(rawBody, heading: heading, bookPath: d.path)
                         out.append(Hit(heading: heading,
                                        segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: dictTitle)),
                                        dictTitle: dictTitle))
@@ -1173,6 +1185,22 @@ final class DictModel: ObservableObject {
             s = ""
         }
         return s
+    }
+
+    /// Some dictionaries (ジーニアス和英) index a bare 「◇見出し」 stub as a heading hit while the
+    /// real text lives inside another block. Expand it via the dictionary's own full-text index.
+    nonisolated static func expandStubBody(_ body: String, heading: String, bookPath: String) -> String {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("◇"), !trimmed.contains("\n") else { return body }
+        let word = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !word.isEmpty, word == heading || heading.contains(word) || word.contains(heading) else { return body }
+        var buf = [CChar](repeating: 0, count: 1 << 14)
+        let n = buf.withUnsafeMutableBufferPointer { p in
+            ft_marker_segment_c(fullTextIndexURL(for: bookPath).path, trimmed, p.baseAddress, Int32(p.count))
+        }
+        guard n > 0 else { return body }
+        let seg = String(cString: buf).trimmingCharacters(in: .whitespacesAndNewlines)
+        return seg.isEmpty ? body : seg
     }
 
     /// Split libeb text into plain text, references, and gaiji images.

@@ -130,7 +130,9 @@ enum NoteWriter {
             } else if !hasKanji(inside) && hasKanji(outside) {
                 result = outside
             } else {
-                result = inside
+                // Both sides have kanji: 「民主主義［制］」→ keep the longer main word,
+                // 「集積回路【IC】」→ IC: the longer side is the headword either way.
+                result = inside.count >= outside.count ? inside : outside
             }
         }
 

@@ -126,6 +126,18 @@ final class DictAppTests: XCTestCase {
         XCTAssertEqual(byTitle, byTitle.sorted())
     }
 
+    func testNormalizedHeadingKeepsMainWordForKanjiBracket() {
+        XCTAssertEqual(NoteWriter.normalizedHeading("民主主義［制］"), "民主主義")
+        XCTAssertEqual(NoteWriter.normalizedHeading("民主主義【みんしゅしゅぎ】"), "民主主義")
+        XCTAssertEqual(NoteWriter.normalizedHeading("集積回路【IC】"), "集積回路")
+    }
+
+    func testStripSMCRemovesResearchWrappers() {
+        XCTAssertEqual(DictModel.stripSMC("ＳＭＣ：ＥRepublicanＳＭＣ：Ｓ"), "Republican")
+        XCTAssertEqual(DictModel.stripSMC("cf. ＳＭＣ：ＥdemocracyＳＭＣ：Ｓ と"), "cf. democracy と")
+        XCTAssertEqual(DictModel.stripSMC("普通のテキスト"), "普通のテキスト")
+    }
+
     func testKanaTrimVariantsYieldsWordPart() {
         let variants = DictModel.kanaTrimVariants("慎莫に負えぬしんまくにおえぬ")
         XCTAssertTrue(variants.contains("慎莫に負えぬ"))
