@@ -459,6 +459,32 @@ final class DictModel: ObservableObject {
         search()
     }
 
+    nonisolated static func isKanaChar(_ ch: Character) -> Bool {
+        guard let sc = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+        return (0x3041...0x309F).contains(sc.value) || (0x30A0...0x30FF).contains(sc.value) || sc.value == 0x30FC
+    }
+
+    nonisolated static func isKanjiChar(_ ch: Character) -> Bool {
+        guard let sc = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+        return (0x4E00...0x9FFF).contains(sc.value) || (0x3400...0x4DBF).contains(sc.value) || sc.value == 0x3005
+    }
+
+    /// Headings that concatenate word + reading (e.g. 広辞苑「○慎莫に負えぬしんまくにおえぬ」):
+    /// trailing-kana-trimmed candidates, longest first.
+    nonisolated static func kanaTrimVariants(_ term: String) -> [String] {
+        var out: [String] = []
+        var chars = Array(term)
+        while chars.count > 2 {
+            guard let last = chars.last, Self.isKanaChar(last) else { break }
+            chars.removeLast()
+            let candidate = String(chars)
+            if candidate.contains(where: { Self.isKanjiChar($0) }), !out.contains(candidate) {
+                out.append(candidate)
+            }
+        }
+        return out
+    }
+
     /// Jump to a related term: heading prefix search, never full-text.
     func jumpToTerm(_ term: String) {
         searchTask?.cancel()
@@ -467,6 +493,20 @@ final class DictModel: ObservableObject {
         query = term
         searchTask?.cancel()
         searchNow()
+        let variants = Self.kanaTrimVariants(term)
+        guard !variants.isEmpty else { return }
+        let original = term
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard let self, self.query == original, self.hits.isEmpty else { return }
+            for v in variants {
+                self.query = v
+                self.searchNow()
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                if !self.hits.isEmpty { return }
+            }
+            self.query = original
+        }
     }
 
     func search() {

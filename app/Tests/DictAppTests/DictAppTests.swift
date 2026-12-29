@@ -89,6 +89,12 @@ final class DictAppTests: XCTestCase {
         XCTAssertTrue(runs.allSatisfy { $0.backgroundColor == nil })
     }
 
+    func testKanaTrimVariantsYieldsWordPart() {
+        let variants = DictModel.kanaTrimVariants("慎莫に負えぬしんまくにおえぬ")
+        XCTAssertTrue(variants.contains("慎莫に負えぬ"))
+        XCTAssertTrue(DictModel.kanaTrimVariants("民主主義").isEmpty)
+    }
+
     func testHighlightedNoMatchStillReturnsOriginalText() {
         let text = "abc"
         let result = highlighted(text, query: "zzz", base: .primary, highlight: .yellow)

@@ -103,6 +103,7 @@ struct SettingsView: View {
                 Button("保存") {
                     UserDefaults.standard.set(orderDraft, forKey: "dictOrderList")
                     showOrderSheet = false
+                    model.rebuildCandidates()
                 }
                 .keyboardShortcut(.defaultAction)
             }
@@ -341,6 +342,9 @@ struct SettingsView: View {
         .frame(width: 440, height: 640)
         .sheet(isPresented: $showOrderSheet) {
             orderSheet
+        }
+        .onChange(of: dictOrder) { _ in
+            model.rebuildCandidates()
         }
     }
 }
