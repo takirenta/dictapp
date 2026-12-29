@@ -1,0 +1,110 @@
+# Task: reader header redesign (dict dropdown instead of chips), back navigation for reference jumps, selectable heading, dict name in candidate rows
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/ContentView.swift`,
+`app/Sources/DictApp/Components.swift`, `app/Sources/DictApp/DictModel.swift`.
+Do NOT touch other files.
+
+## Context (current code facts)
+- `ContentView.readerContent(_:_:palette:)` (~line 877):
+  ```
+  dictTabs(candidate, palette: p)                      // horizontal chip row of candidate.hits dict titles
+  subbookRow (if applicable)
+  Text(hit.dictTitle.uppercased()) kicker (accent caption)
+  Text(highlighted(cleanHeading(hit.heading), …)) heading (no textSelection)
+  renderedText(hit.segments, …).textSelection(.enabled)   ← only the body is selectable
+  参照 row (RefChipView → model.setQueryAndSearch(term))
+  参照元 row (BacklinkChipView → model.setQueryAndSearch(b.term))
+  actionRow
+  ```
+- `dictTabs` (~line 813): `ForEach(candidate.hits)` → `DictChipView(title: hit.dictTitle, selected: (selectedDict ?? first) == title) { selectedDict = hit.dictTitle }`.
+- `DictModel.setQueryAndSearch(_:)`: `query = q; search();` — it keeps the CURRENT method/fullText. From 全文 or 完全一致 mode a reference jump often finds nothing.
+- `ContentView` has `@State selectedHeading: String?`, `selectedDict: String?`, `syncSelection()` (called from `.onChange(of: model.hits.map(\.id))`), `handleKey(_:)` local key monitor.
+- `CandidateRowView` (Components.swift): heading line (+ `N冊` badge when hits.count > 1) + snippet line (1 line, text3, `highlighted`).
+
+## Requirements
+
+### 1. Heading selectable
+- Add `.textSelection(.enabled)` to the heading `Text(highlighted(cleanHeading(hit.heading), …))` so the headword text can
+  be selected/copied like the body. (Keep body as is.)
+
+### 2. Candidate rows show the dictionary name
+- In `CandidateRowView`, on the snippet line, append the dictionary the snippet came from:
+  ```swift
+  HStack(spacing: DS.sp8) {
+      Text(highlighted(snippet, query: query, base: palette.text3, highlight: palette.accent))
+          .font(.system(size: DS.caption)).lineLimit(1)
+      Spacer(minLength: DS.sp8)
+      Text(candidate.hits.first?.dictTitle ?? "")
+          .font(.system(size: 10))
+          .foregroundStyle(palette.text3)
+          .lineLimit(1).truncationMode(.tail)
+          .frame(maxWidth: 120, alignment: .trailing)
+  }
+  ```
+  (dict title of `candidate.hits.first`, which is the same hit the snippet comes from.)
+
+### 3. Replace the horizontal dict chips with a dropdown menu
+- Remove the `dictTabs(candidate, palette: p)` call and the `Text(hit.dictTitle.uppercased())` kicker from `readerContent`.
+- New header row (top of the reader VStack):
+  ```
+  HStack(spacing: DS.sp8) {
+      if !navStack.isEmpty { backButton(p) }
+      dictMenuButton(candidate, hit, palette: p)
+      Spacer(minLength: 0)
+  }
+  ```
+  `dictMenuButton`: a plain Button styled as a small chip —
+  `HStack(spacing: 4) { Text(hit.dictTitle) (caption 11, semibold, accent, lineLimit 1); Text("\(candidate.hits.count)冊") (caption, text3, only if count > 1); Image(systemName: "chevron.down") (caption, text3) }`
+  with `.padding(.horizontal, DS.sp12)`, `.frame(height: 26)`, hairline border + radius 999, `.buttonStyle(.plain)`,
+  `.accessibilityLabel("辞書: \(hit.dictTitle)")`.
+  Taps toggle `@State private var showDictMenu`; `.popover(isPresented: $showDictMenu, arrowEdge: .bottom)` shows
+  a `VStack` (width 280, max height 320, ScrollView if needed) of rows for each `candidate.hits` (id by dictTitle):
+  Button row = `Text(h.dictTitle)` (DS.body) + `Spacer()` + `Image(systemName: "checkmark")` when it is the current
+  `(selectedDict ?? candidate.hits.first?.dictTitle)`; action: `selectedDict = h.dictTitle; showDictMenu = false`.
+  Background `p.surface`, row padding ~DS.sp8/DS.sp12, hover optional. Each row `.accessibilityLabel(h.dictTitle)`.
+- Keep `subbookRow` (below the header row) as is.
+- Delete `dictTabs(...)` if unused (and `DictChipView` stays in Components if used elsewhere — check; remove only if unused).
+
+### 4. Reference jumps always work + back navigation
+- `DictModel`: add
+  ```swift
+  /// Jump to a related term: heading prefix search, never full-text.
+  func jumpToTerm(_ term: String) {
+      searchTask?.cancel()
+      method = 0
+      fullText = false
+      query = term
+      searchTask?.cancel()
+      searchNow()
+  }
+  ```
+- `ContentView`: navigation stack
+  ```swift
+  struct NavSnapshot { let query: String; let method: Int; let fullText: Bool; let searchAll: Bool; let heading: String?; let dict: String? }
+  @State private var navStack: [NavSnapshot] = []
+  @State private var isNavigating = false
+  @State private var pendingRestore: (heading: String?, dict: String?)? = nil
+  ```
+  - `jumpToTerm(_ term: String)`: push snapshot (`query/model.method/model.fullText/model.searchAll/selectedHeading/selectedDict`),
+    `isNavigating = true`, call `model.jumpToTerm(term)`.
+  - Replace the two reference jump call sites (参照 chip → `model.setQueryAndSearch(term)`, 参照元 chip →
+    `model.setQueryAndSearch(b.term)`) with `jumpToTerm(...)`.
+  - `backButton(p)`: `HStack(spacing: 4) { Image(systemName: "chevron.left"); Text("戻る") }` caption 11 accent,
+    `.buttonStyle(.plain)`, `.accessibilityLabel("戻る")`.
+  - `goBack()`: pop snapshot; `isNavigating = true`; set `model.searchAll/fullText/method` and `model.query` from the
+    snapshot; `model.searchNow()`; `pendingRestore = (s.heading, s.dict)`.
+  - `syncSelection()`: at the top, if `pendingRestore` is set and the candidate list contains that heading →
+    apply `selectedHeading` (and `selectedDict` when that hit exists), clear `pendingRestore`, return.
+  - `.onChange(of: model.query)`: keep the tab-switch behaviour; additionally `if !isNavigating { navStack.removeAll() }`
+    and reset `isNavigating = false` (guard: only clear when the change did NOT come from jump/back; set
+    `isNavigating = false` at the end of the handler so subsequent manual edits clear the stack).
+  - Keyboard: in `handleKey`, inside `if flags == [.command]` (before the `!editingText` block's font-size keys or next
+    to them) add: `if chars == "[" { goBack(); return true }`.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test    # 10 passing
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: dict dropdown header, back nav for reference jumps, selectable heading, dict name in rows"`.
+Report: diff stat, build tail, test tail, commit hash, deviations.

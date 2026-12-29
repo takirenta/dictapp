@@ -935,6 +935,9 @@ struct ContentView: View {
         ))
         isNavigating = true
         model.jumpToTerm(term)
+        // Prefer the exact target word if it shows up among the candidates.
+        selectedHeading = term
+        selectedDict = nil
     }
 
     private func goBack() {
