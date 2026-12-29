@@ -127,6 +127,9 @@ struct CandidateRowView: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(candidate.heading)、\(candidate.hits.count)冊")
+        .accessibilityHint("Return で語釈へ")
         .overlay(alignment: .bottom) {
             Rectangle().fill(palette.hairline).frame(height: 1)
         }
@@ -182,8 +185,11 @@ struct FavoriteRowView: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(favorite.heading)、\(favorite.dict)、\(RowDateFormat.day.string(from: favorite.added))")
         .contextMenu {
             Button("削除", action: onDelete)
+                .accessibilityLabel("お気に入りから削除")
         }
         .overlay(alignment: .bottom) {
             Rectangle().fill(palette.hairline).frame(height: 1)
@@ -231,8 +237,11 @@ struct HistoryRowView: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(subline.map { "\(item.query)、\($0)" } ?? item.query)
         .contextMenu {
             Button("削除", action: onDelete)
+                .accessibilityLabel("履歴から削除")
         }
         .overlay(alignment: .bottom) {
             Rectangle().fill(palette.hairline).frame(height: 1)
@@ -267,6 +276,8 @@ struct DictChipView: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .accessibilityLabel(selected ? "\(title)（選択中）" : title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -296,6 +307,8 @@ struct RefChipView: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .accessibilityLabel("参照: \(title)")
+        .accessibilityHint("クリックで \(title) を検索")
     }
 }
 
@@ -331,6 +344,8 @@ private struct DictPickerRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .accessibilityLabel(selected ? "\(title)（選択中）" : title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -356,6 +371,7 @@ private struct DictPickerFooter: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .accessibilityLabel("フォルダを追加")
     }
 }
 

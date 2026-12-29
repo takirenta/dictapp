@@ -424,6 +424,7 @@ private struct PaletteView: View {
                 .font(.system(size: 15))
                 .foregroundStyle(p.text)
                 .focused($queryFocused)
+                .accessibilityLabel("検索語")
         }
         .padding(.horizontal, DS.sp12)
         .frame(height: 36)
@@ -471,6 +472,8 @@ private struct PaletteView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("\(candidate.heading)、\(candidate.hits.count)冊")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
             .padding(.horizontal, DS.sp8)
