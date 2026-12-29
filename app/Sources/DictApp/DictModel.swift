@@ -671,26 +671,42 @@ final class DictModel: ObservableObject {
                 defer { ebLock.unlock() }
                 guard let h = book_open(d.path) else { continue }
                 defer { book_close(h) }
-                guard book_select(h, 0) == 0 else { continue }
-                let limit = min(perBook, maxTotal - out.count)
-                let n = book_search(h, method, q, Int32(limit))
-                guard n > 0 else { continue }
-                for i in 0..<Int(n) {
-                    if out.count >= maxTotal { break }
-                    var hb = [CChar](repeating: 0, count: 2048)
-                    hb.withUnsafeMutableBufferPointer { p in
-                        _ = book_hit_heading(h, Int32(i), p.baseAddress, Int32(p.count))
+                let subCount = max(Int(book_subbook_count(h)), 1)
+                for sb in 0..<subCount {
+                    if added >= perBook || out.count >= maxTotal { break }
+                    guard book_select(h, Int32(sb)) == 0 else { continue }
+                    let limit = min(perBook - added, maxTotal - out.count)
+                    guard limit > 0 else { break }
+                    let n = book_search(h, method, q, Int32(limit))
+                    guard n > 0 else { continue }
+                    let dictTitle: String
+                    if sb == 0 {
+                        dictTitle = d.title
+                    } else {
+                        var sbBuf = [CChar](repeating: 0, count: 512)
+                        let rc = sbBuf.withUnsafeMutableBufferPointer { p in
+                            book_subbook_title(h, Int32(sb), p.baseAddress, Int32(p.count))
+                        }
+                        let sbTitle = rc == 0 ? String(cString: sbBuf) : ""
+                        dictTitle = sbTitle.isEmpty ? "\(d.title)（サブブック\(sb + 1)）" : "\(d.title)（\(sbTitle)）"
                     }
-                    var tb = [CChar](repeating: 0, count: 65536)
-                    tb.withUnsafeMutableBufferPointer { p in
-                        _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
+                    for i in 0..<Int(n) {
+                        if out.count >= maxTotal || added >= perBook { break }
+                        var hb = [CChar](repeating: 0, count: 2048)
+                        hb.withUnsafeMutableBufferPointer { p in
+                            _ = book_hit_heading(h, Int32(i), p.baseAddress, Int32(p.count))
+                        }
+                        var tb = [CChar](repeating: 0, count: 65536)
+                        tb.withUnsafeMutableBufferPointer { p in
+                            _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
+                        }
+                        let heading = Self.stripGaijiMarkers(String(cString: hb))
+                        let body = Self.stripLeadingHeading(String(cString: tb), heading: heading)
+                        out.append(Hit(heading: heading,
+                                       segments: Self.segments(from: body, book: h),
+                                       dictTitle: dictTitle))
+                        added += 1
                     }
-                    let heading = Self.stripGaijiMarkers(String(cString: hb))
-                    let body = Self.stripLeadingHeading(String(cString: tb), heading: heading)
-                    out.append(Hit(heading: heading,
-                                   segments: Self.segments(from: body, book: h),
-                                   dictTitle: d.title))
-                    added += 1
                 }
             }
             if added > 0 { booksWithHits += 1 }
