@@ -150,21 +150,25 @@ enum UserDict {
         for e in loaded.entries {
             if out.count >= limit { break }
             let ok: Bool
+            var bodyOnly = false
             switch method {
             case 3:
                 ok = e.heading.contains(query) || NoteWriter.normalizedHeading(e.heading).contains(query)
             case 4:
                 ok = e.body.contains(query)
+                bodyOnly = ok
             case 5:
-                ok = matches(heading: e.heading, query: query, method: 0)
+                let inHeading = matches(heading: e.heading, query: query, method: 0)
                     || matches(heading: e.heading, query: query, method: 1)
                     || e.heading.contains(query)
-                    || e.body.contains(query)
+                let inBody = e.body.contains(query)
+                ok = inHeading || inBody
+                bodyOnly = ok && !inHeading
             default:
                 ok = matches(heading: e.heading, query: query, method: method)
             }
             if ok {
-                out.append(Hit(heading: e.heading, segments: [.text(e.body)], dictTitle: title))
+                out.append(Hit(heading: e.heading, segments: [.text(e.body)], dictTitle: title, fromBody: bodyOnly))
             }
         }
         return out

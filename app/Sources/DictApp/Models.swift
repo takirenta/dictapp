@@ -11,6 +11,16 @@ struct Hit: Identifiable, Sendable {
     let heading: String
     let segments: [Segment]
     let dictTitle: String
+    /// True when the hit only matched the article body (EPWING 条件検索 / ユーザー辞書の本文一致).
+    /// Used to list body-only candidates after the headword matches.
+    let fromBody: Bool
+
+    init(heading: String, segments: [Segment], dictTitle: String, fromBody: Bool = false) {
+        self.heading = heading
+        self.segments = segments
+        self.dictTitle = dictTitle
+        self.fromBody = fromBody
+    }
 }
 
 struct Candidate: Identifiable {

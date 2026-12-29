@@ -656,7 +656,8 @@ final class DictModel: ObservableObject {
                 let body = Self.expandStubBody(raw, heading: heading, bookPath: path)
                 out.append(Hit(heading: heading,
                                segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: title), cacheKey: title),
-                               dictTitle: title))
+                               dictTitle: title,
+                               fromBody: m == 4))
             }
         }
         setHits(out)
@@ -1117,7 +1118,8 @@ final class DictModel: ObservableObject {
                             let body = Self.expandStubBody(rawBody, heading: heading, bookPath: d.path)
                             out.append(Hit(heading: heading,
                                            segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: dictTitle), cacheKey: dictTitle),
-                                           dictTitle: dictTitle))
+                                           dictTitle: dictTitle,
+                                           fromBody: m == 4))
                             added += 1
                         }
                     }

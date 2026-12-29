@@ -737,6 +737,20 @@ struct ContentView: View {
         .accessibilityHint("候補の並び順を切り替え")
     }
 
+    @ViewBuilder
+    private func candidateRow(_ candidate: Candidate, palette p: DSPalette) -> some View {
+        CandidateRowView(
+            candidate: candidate,
+            selected: selectedHeading == candidate.heading,
+            palette: p,
+            query: model.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        ) {
+            selectedHeading = candidate.heading
+            selectedDict = candidate.hits.first?.dictTitle
+        }
+        .id(candidate.heading)
+    }
+
     private func candidatesContent(_ p: DSPalette) -> some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
@@ -761,20 +775,29 @@ struct ContentView: View {
                 Rectangle().fill(p.hairline).frame(height: 1)
             }
 
+            let splitBody = !model.fullText && candidateSort == .standard
+            let bodyCandidates = splitBody ? candidates.filter { $0.hits.allSatisfy(\.fromBody) } : []
+            let headingCandidates = splitBody ? candidates.filter { !$0.hits.allSatisfy(\.fromBody) } : candidates
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(candidates) { candidate in
-                            CandidateRowView(
-                                candidate: candidate,
-                                selected: selectedHeading == candidate.heading,
-                                palette: p,
-                                query: model.query.trimmingCharacters(in: .whitespacesAndNewlines)
-                            ) {
-                                selectedHeading = candidate.heading
-                                selectedDict = candidate.hits.first?.dictTitle
+                        ForEach(headingCandidates) { candidate in
+                            candidateRow(candidate, palette: p)
+                        }
+                        if !bodyCandidates.isEmpty {
+                            Text("本文の一致 \(bodyCandidates.count)件")
+                                .font(.system(size: DS.caption, weight: .semibold))
+                                .foregroundStyle(p.text3)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, DS.sp16)
+                                .padding(.vertical, DS.sp8)
+                                .background(p.surface2)
+                                .overlay(alignment: .top) {
+                                    Rectangle().fill(p.hairline).frame(height: 1)
+                                }
+                            ForEach(bodyCandidates) { candidate in
+                                candidateRow(candidate, palette: p)
                             }
-                            .id(candidate.heading)
                         }
                     }
                 }
