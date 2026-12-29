@@ -349,6 +349,7 @@ final class PaletteController {
         DispatchQueue.main.async { [weak panel] in
             panel?.makeKey()
             panel?.orderFrontRegardless()
+            PaletteFieldHolder.shared.focus()
         }
     }
 
@@ -357,10 +358,87 @@ final class PaletteController {
     }
 }
 
+/// AppKit-backed search field: deterministic first-responder and command handling
+/// (SwiftUI `FocusState` in a non-activating NSPanel proved unreliable).
+struct PaletteSearchField: NSViewRepresentable {
+    @Binding var text: String
+    let textColor: NSColor
+    let onSubmit: () -> Void
+    let onCancel: () -> Void
+    let onMove: (Int) -> Void
+    let onMoveDict: (Int) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let tf = NSTextField()
+        tf.isBordered = false
+        tf.drawsBackground = false
+        tf.focusRingType = .none
+        tf.font = NSFont.systemFont(ofSize: 15)
+        tf.placeholderString = "辞書を検索"
+        tf.textColor = textColor
+        tf.delegate = context.coordinator
+        tf.stringValue = text
+        if let cell = tf.cell as? NSTextFieldCell {
+            cell.usesSingleLineMode = true
+            cell.wraps = false
+            cell.isScrollable = true
+        }
+        PaletteFieldHolder.shared.field = tf
+        return tf
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        if nsView.stringValue != text { nsView.stringValue = text }
+        nsView.textColor = textColor
+        if let editor = nsView.currentEditor() as? NSTextView {
+            editor.textColor = textColor
+        }
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: PaletteSearchField
+
+        init(_ parent: PaletteSearchField) { self.parent = parent }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let tf = obj.object as? NSTextField else { return }
+            parent.text = tf.stringValue
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            switch commandSelector {
+            case #selector(NSResponder.moveUp(_:)): parent.onMove(-1); return true
+            case #selector(NSResponder.moveDown(_:)): parent.onMove(1); return true
+            case #selector(NSResponder.moveLeft(_:)): parent.onMoveDict(-1); return true
+            case #selector(NSResponder.moveRight(_:)): parent.onMoveDict(1); return true
+            case #selector(NSResponder.insertNewline(_:)): parent.onSubmit(); return true
+            case #selector(NSResponder.cancelOperation(_:)): parent.onCancel(); return true
+            default: return false
+            }
+        }
+    }
+}
+
+/// Keeps a reference to the palette's search field so the panel can make it first responder.
+@MainActor
+final class PaletteFieldHolder {
+    static let shared = PaletteFieldHolder()
+    weak var field: NSTextField?
+
+    func focus() {
+        guard let field, let window = field.window else { return }
+        window.makeFirstResponder(field)
+        if let editor = field.currentEditor() {
+            editor.selectedRange = NSRange(location: editor.string.count, length: 0)
+        }
+    }
+}
+
 private struct PaletteView: View {
     @ObservedObject var model: PaletteModel
-    @FocusState private var queryFocused: Bool
-    @State private var keyMonitor: Any?
 
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("appearance") private var appearance = "system"
@@ -407,23 +485,17 @@ private struct PaletteView: View {
         .background(p.bg)
         .onReceive(model.$focusTick.dropFirst()) { _ in
             DispatchQueue.main.async {
-                queryFocused = true
+                PaletteFieldHolder.shared.focus()
             }
         }
         .onAppear {
             DispatchQueue.main.async {
-                queryFocused = true
-            }
-            if keyMonitor == nil {
-                keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                    handleKey(event)
-                }
+                PaletteFieldHolder.shared.focus()
             }
         }
-        .onDisappear {
-            if let monitor = keyMonitor {
-                NSEvent.removeMonitor(monitor)
-                keyMonitor = nil
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if let win = note.object as? NSWindow, win === PaletteController.shared.panel {
+                DispatchQueue.main.async { PaletteFieldHolder.shared.focus() }
             }
         }
     }
@@ -433,12 +505,21 @@ private struct PaletteView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: DS.body))
                 .foregroundStyle(p.text3)
-            TextField("辞書を検索", text: $model.query)
-                .textFieldStyle(.plain)
-                .font(.system(size: 15))
-                .foregroundStyle(p.text)
-                .focused($queryFocused)
-                .accessibilityLabel("検索語")
+            PaletteSearchField(
+                text: $model.query,
+                textColor: NSColor(p.text),
+                onSubmit: {
+                    if model.currentHit() != nil {
+                        model.copyCitation()
+                        PaletteController.shared.hide()
+                    }
+                },
+                onCancel: { PaletteController.shared.hide() },
+                onMove: { model.moveCandidate($0) },
+                onMoveDict: { model.moveDict($0) }
+            )
+            .frame(height: 22)
+            .accessibilityLabel("検索語")
         }
         .padding(.horizontal, DS.sp12)
         .frame(height: 36)
@@ -448,7 +529,7 @@ private struct PaletteView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: DS.rMedium, style: .continuous)
-                .stroke(queryFocused ? p.accent : p.hairline, lineWidth: 1)
+                .stroke(p.accent, lineWidth: 1)
         )
         .padding(.horizontal, DS.sp16)
         .padding(.top, 30)
@@ -578,36 +659,4 @@ private struct PaletteView: View {
         }
     }
 
-    private func handleKey(_ event: NSEvent) -> NSEvent? {
-        guard let panel = PaletteController.shared.panel,
-              panel.isVisible,
-              event.window === panel else { return event }
-        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        guard flags.isEmpty else { return event }
-        switch event.keyCode {
-        case 53:
-            PaletteController.shared.hide()
-            return nil
-        case 36, 76:
-            // Enter only acts when there is a hit; otherwise swallow it (no close).
-            guard model.currentHit() != nil else { return nil }
-            model.copyCitation()
-            PaletteController.shared.hide()
-            return nil
-        case 125:
-            model.moveCandidate(1)
-            return nil
-        case 126:
-            model.moveCandidate(-1)
-            return nil
-        case 123:
-            model.moveDict(-1)
-            return nil
-        case 124:
-            model.moveDict(1)
-            return nil
-        default:
-            return event
-        }
-    }
 }

@@ -316,6 +316,25 @@ struct ContentView: View {
         return false
     }
 
+    private func addToUserDict(_ hit: Hit) {
+        let heading = NoteWriter.displayHeading(hit.heading)
+        let body = NoteWriter.plainBody(for: hit)
+        let fm = FileManager.default
+        do {
+            let folder = UserDict.folderPath
+            try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            let file = (folder as NSString).appendingPathComponent("mine.usrdict")
+            var text = (try? String(contentsOfFile: file, encoding: .utf8)) ?? "# title: マイ辞書\n"
+            if !text.hasSuffix("\n") { text += "\n" }
+            text += "\n## \(heading)\n\(body)\n"
+            try text.write(toFile: file, atomically: true, encoding: .utf8)
+            model.scan()
+            showToast("ユーザー辞書に追加しました")
+        } catch {
+            showToast("ユーザー辞書に追加できません: \(error.localizedDescription)")
+        }
+    }
+
     private func plainBody(for hit: Hit) -> String {
         NoteWriter.plainBody(for: hit)
     }
@@ -1061,6 +1080,10 @@ struct ContentView: View {
             PillButton(title: "ノート", primary: false, palette: p) {
                 saveNote(for: hit)
             }
+            PillButton(title: "＋ユーザー辞書", primary: false, palette: p) {
+                addToUserDict(hit)
+            }
+            .accessibilityHint("この項目を見出し・本文のままユーザー辞書に追加")
             Spacer(minLength: 0)
         }
         .padding(.top, DS.sp16)
