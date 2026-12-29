@@ -191,7 +191,8 @@ final class DictModel: ObservableObject {
                     if processed > 400 { break }
                     processed += 1
                     let word = NoteWriter.normalizedHeading(String(line))
-                    guard !word.isEmpty else { continue }
+                    // Skip single-character headings (kanji entries list hundreds of references → noise).
+                    guard word.count >= 2 else { continue }
                     if counts[word] == nil { order.append(word) }
                     counts[word, default: 0] += 1
                 }

@@ -1,0 +1,55 @@
+# Task: backlink query in the Rust core (find headwords whose body references a term)
+
+Repo (worktree root = cwd): dictapp. Edit `core/src/lib.rs` (add function + C ABI + tests),
+`core/API.md`, `app/Sources/CEBP/include/cebp.h` (add the prototype). Do NOT touch other files.
+
+## Context
+- FTS5 per-dict index: `CREATE VIRTUAL TABLE entries USING fts5(heading, body, tokenize='trigram')`,
+  meta(book,title). `ft_search(db_path, query, limit)` exists (quotes the query for MATCH when len>=3 chars,
+  else LIKE). Bodies contain markers written by the libeb hooks: `[[R:<text>]]` around cross references and
+  `[[G:<wide>:<code>]]` for gaiji. Markers NEST: e.g. `[[R:[[G:1:46677]]みん‐しゅ【民主】]]`, and reference text
+  can be `⇔吽(ウン)`, `→阿字`, `みんしゅ‐しゅぎ【民主主義】`, `アジア【Asia】`.
+- Rust tests exist in this crate (`cargo test --release`).
+
+## Requirements
+
+### 1. `pub fn ft_backlinks(db_path: &str, term: &str, limit: i32) -> Result<Vec<String>, String>`
+- Open the db; fetch candidate rows:
+  - `term.chars().count() >= 3` → `SELECT heading, body FROM entries WHERE entries MATCH ?1 LIMIT ?2` with
+    match_expr = `"` + term.replace('"', "\"\"") + `"` and a generous row cap (e.g. `max(limit*30, 300)`);
+  - shorter term → `SELECT heading, body FROM entries WHERE body LIKE '%'||?1||'%' LIMIT ?2` (same cap).
+- For each row: extract every `[[R: ... ]]` span from `body`, handling nesting (count `[[` opens and `]]` closes;
+  the `[[G:...]]` inside is a nested marker). For each span's inner text:
+  - strip nested `[[G:...]]` markers from it; trim; strip leading arrow chars `→ ⇒ ⇔ ➡ ▶ ▸`;
+  - consider it a hit for `term` if: the cleaned text contains `term`, OR the text inside the first `【…】`
+    equals `term`.
+- If any span hit → push the row's `heading` (dedupe, keep order), stop at `limit`.
+- Return `Ok(vec)` (empty when nothing).
+
+### 2. C ABI
+```c
+int ft_backlinks_c(const char *db_path, const char *term, int limit, char *out, int outsz);
+// writes "heading\n" per hit, returns count or -1
+```
+(pattern: copy `ft_search_c`'s buffer-writing style; handle UTF-8 truncation safely).
+Add the prototype to `app/Sources/CEBP/include/cebp.h` (next to ft_search_c) and document in `core/API.md`.
+
+### 3. Rust unit test (in `core/src/lib.rs` under `#[cfg(test)]`)
+Build a temp SQLite FTS5 db with rows like:
+- ("直接民主主義", "…[[R:みんしゅ‐しゅぎ【民主主義】]]…")
+- ("アテネ", "…[[R:[[G:1:46677]]みん‐しゅ【民主】]]…")
+- ("無関係", "…本文…")
+Assert: `ft_backlinks(db, "民主主義", 10)` == ["直接民主主義"]; `ft_backlinks(db, "民主", 10)` includes アテネ
+(matches `【民主】` and/or contains), and does not include 無関係.
+
+## Verify
+```
+cd core && cargo test --release 2>&1 | tail -8
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # still compiles (header only)
+```
+Also a real check (read-only) on a real index:
+`./core/target/release/<whatever>` not required — but if convenient write a tiny bin or use `cargo test`
+with an ignored test. Not required.
+
+Commit: `git add -A && git commit -m "core: ft_backlinks (reverse reference lookup) + C ABI"`.
+Report: test output, commit hash, deviations.

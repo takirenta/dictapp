@@ -1,0 +1,77 @@
+# Task: snippet window+highlight for full-text hits, and 参照元 (backlinks) chips in the reader
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/DictModel.swift`,
+`app/Sources/DictApp/Components.swift`, `app/Sources/DictApp/ContentView.swift`.
+Do NOT touch other files.
+
+## Context
+- Core now exposes (already declared in `cebp.h`):
+  ```c
+  int ft_backlinks_c(const char *db_path, const char *term, int limit, char *out, int outsz);
+  // out = "heading\n" per hit (headings like "ぎかいせい‐みんしゅしゅぎ【議会制民主主義】"), returns count or -1
+  ```
+- Per-dict FTS index path: `DictModel.fullTextIndexURL(for: bookPath).path`; only EPWING dicts have indexes
+  (`!d.isMDict` + file exists check). Search runs in `searchAllFullText` / per dict `searchFullText`.
+- `Components.swift` `CandidateRowView.snippet` (private var) currently: joins `.text/.ref` of the first hit,
+  strips gaiji markers, collapses whitespace, takes `prefix(80) + "…"`. The row already renders heading and snippet
+  with `highlighted(text, query: query, base:…, highlight:…)` — so highlighting exists; the snippet just doesn't
+  start near the match.
+- `ContentView.swift` `readerContent(...)`: `let refTerms = referenceTerms(hit)` then a `referenceRow(refTerms, palette:)`
+  with caption `参照:` and `RefChipView` chips (horizontal ScrollView). `referenceRow` is defined ~line 852.
+- `NoteWriter.normalizedHeading(h)` → the word inside `【…】` if present else the cleaned heading.
+- `DictModel` is `@MainActor final class`; do C calls inside `Task.detached`.
+
+## Requirements
+
+### 1. Snippet window (Components.swift)
+- Change `CandidateRowView.snippet` so that when `query` (trimmed, non-empty) occurs in the plain text
+  (case/diacritic-insensitive via `range(of:options:[.caseInsensitive,.diacriticInsensitive])`):
+  - take a window: ~36 characters before and ~64 after the match (use `index(_:offsetBy:limitedBy:)`),
+    prepend/append `…` when text was cut;
+  - otherwise keep the current `prefix(80)+"…"` behaviour.
+- Keep whitespace collapsing before slicing (or after — just make sure the window is computed on the collapsed text
+  and indices are valid).
+
+### 2. Backlinks model (DictModel.swift)
+- Add:
+  ```swift
+  struct Backlink: Identifiable, Equatable {
+      let term: String
+      let count: Int
+      var id: String { term }
+  }
+  ```
+  and in DictModel: `@Published var backlinks: [Backlink] = []`, private `var backlinkTask: Task<Void, Never>?`.
+- `func loadBacklinks(for term: String)`:
+  - cancel previous task; set `backlinks = []`; guard term non-empty.
+  - snapshot index db paths: `dicts.filter { !$0.isMDict }.map { Self.fullTextIndexURL(for: $0.path).path }.filter { FileManager.default.fileExists(atPath: $0) }`.
+  - in `Task.detached(priority: .utility)`: for each db, call `ft_backlinks_c(db, term, 10, buf, 1<<20)`; parse lines;
+    for each heading compute `NoteWriter.normalizedHeading(heading)` as the word; count occurrences (dict `[String:Int]`),
+    keep insertion order; stop early if more than ~400 rows processed.
+  - build `[Backlink]` sorted by count desc then term; cap 24; assign on MainActor (guard against stale via a
+    generation counter or `Task.isCancelled`).
+
+### 3. Backlinks UI (Components.swift + ContentView.swift)
+- New `BacklinkChipView` in Components.swift (similar to `RefChipView` but neutral): height 22, radius 999,
+  caption 11pt, `p.text` label, hairline border, background `p.surface`, optional trailing count text 10pt `p.text3`
+  rendered as `3冊` when count > 1.
+- In `readerContent`, right after the 参照 row, if `!model.backlinks.isEmpty`:
+  ```swift
+  HStack(spacing: DS.sp8) {
+      Text("参照元:") .font(.system(size: DS.caption)).foregroundStyle(p.text3).lineLimit(1)
+      ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: DS.sp8) { ForEach(model.backlinks) { b in
+          BacklinkChipView(title: b.term, count: b.count, palette: p) { model.setQueryAndSearch(b.term) }
+      } } }
+  }
+  ```
+- Trigger loading when the displayed hit changes: attach `.task(id: <something that changes with hit>)` or
+  `.onChange(of: ...)` on the reader view so that
+  `model.loadBacklinks(for: NoteWriter.normalizedHeading(hit.heading))` runs when the hit (heading/dict) changes.
+  Pick a stable id: e.g. `hit.dictTitle + "|" + hit.heading`.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: snippet window around match; backlink (参照元) chips in reader"`.
+Report: diff stat, build tail, commit hash, deviations.
