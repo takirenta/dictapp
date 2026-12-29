@@ -16,7 +16,7 @@ struct PillButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: DS.caption, weight: .medium))
-                .foregroundStyle(primary ? Color.white : palette.text)
+                .foregroundStyle(primary ? palette.onAccent : palette.text)
                 .padding(.horizontal, DS.sp16)
                 .frame(height: DS.controlH)
                 .background(

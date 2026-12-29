@@ -70,14 +70,9 @@ enum DS {
     }
 
     static func palette(scheme: ColorScheme, paper: String) -> DSPalette {
-        let isDark = scheme == .dark || paper == "dark"
-        var p = isDark ? DSPalette.dark : DSPalette.light
-        if paper == "sepia" {
-            p.surface = Color(hex: 0xF7F1E3)
-            p.text = Color(hex: 0x2B2118)
-            p.text2 = Color(hex: 0x6B5B45)
-        }
-        return p
+        if paper == "sepia" { return .sepia }
+        if scheme == .dark || paper == "dark" { return .dark }
+        return .light
     }
 }
 
@@ -99,6 +94,7 @@ struct DSPalette {
     var text3: Color
     var accent: Color
     var accentSoft: Color
+    var onAccent: Color
     var hairline: Color
     var rowHover: Color
 
@@ -107,10 +103,11 @@ struct DSPalette {
         surface: Color(hex: 0xFFFFFF),
         surface2: Color(hex: 0xFAFAFC),
         text: Color(hex: 0x1D1D1F),
-        text2: Color(hex: 0x6E6E73),
-        text3: Color(hex: 0x8E8E93),
-        accent: Color(hex: 0x007AFF),
-        accentSoft: Color(hex: 0x007AFF).opacity(0.10),
+        text2: Color(hex: 0x5F5F64),
+        text3: Color(hex: 0x737378),
+        accent: Color(hex: 0x005CC4),
+        accentSoft: Color(hex: 0x005CC4).opacity(0.10),
+        onAccent: Color(hex: 0xFFFFFF),
         hairline: Color.black.opacity(0.08),
         rowHover: Color.black.opacity(0.035)
     )
@@ -121,10 +118,25 @@ struct DSPalette {
         surface2: Color(hex: 0x232326),
         text: Color(hex: 0xF5F5F7),
         text2: Color(hex: 0xA1A1A6),
-        text3: Color(hex: 0x6E6E73),
-        accent: Color(hex: 0x0A84FF),
-        accentSoft: Color(hex: 0x0A84FF).opacity(0.10),
+        text3: Color(hex: 0x8E8E93),
+        accent: Color(hex: 0x4DA3FF),
+        accentSoft: Color(hex: 0x4DA3FF).opacity(0.14),
+        onAccent: Color(hex: 0x05121F),
         hairline: Color.white.opacity(0.10),
         rowHover: Color.white.opacity(0.05)
+    )
+
+    static let sepia = DSPalette(
+        bg: Color(hex: 0xEFE8D8),
+        surface: Color(hex: 0xF8F2E5),
+        surface2: Color(hex: 0xF3ECDB),
+        text: Color(hex: 0x2B2118),
+        text2: Color(hex: 0x5F4E38),
+        text3: Color(hex: 0x776349),
+        accent: Color(hex: 0x2F5E8C),
+        accentSoft: Color(hex: 0x2F5E8C).opacity(0.12),
+        onAccent: Color(hex: 0xFFFFFF),
+        hairline: Color(hex: 0x2B2118).opacity(0.12),
+        rowHover: Color(hex: 0x2B2118).opacity(0.05)
     )
 }
