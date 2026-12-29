@@ -289,14 +289,51 @@ final class PaletteModel: ObservableObject {
 final class PalettePanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
 }
 
 @MainActor
 final class PaletteController {
     static let shared = PaletteController()
     private(set) var panel: NSPanel?
+    private var mouseMonitor: Any?
+    private var appObserver: NSObjectProtocol?
 
     private init() {}
+
+    /// Hide when the user clicks outside the panel (global mouse monitor needs no permission).
+    private func installDismissMonitors() {
+        if mouseMonitor == nil {
+            mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, let panel = self.panel, panel.isVisible else { return }
+                    let mouse = NSEvent.mouseLocation
+                    if !panel.frame.contains(mouse) {
+                        self.hide()
+                    }
+                }
+            }
+        }
+        if appObserver == nil {
+            appObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil, queue: .main
+            ) { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                Task { @MainActor in
+                    guard let self, self.panel?.isVisible == true else { return }
+                    if app?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                        self.hide()
+                    }
+                }
+            }
+        }
+    }
+
+    private func removeDismissMonitors() {
+        if let m = mouseMonitor { NSEvent.removeMonitor(m); mouseMonitor = nil }
+        if let o = appObserver { NSWorkspace.shared.notificationCenter.removeObserver(o); appObserver = nil }
+    }
 
     private func makePanel() -> NSPanel {
         let panel = PalettePanel(
@@ -354,9 +391,11 @@ final class PaletteController {
             panel?.makeKey()
             PaletteFieldHolder.shared.focus()
         }
+        installDismissMonitors()
     }
 
     func hide() {
+        removeDismissMonitors()
         panel?.orderOut(nil)
     }
 }
@@ -475,7 +514,7 @@ private struct PaletteView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             Rectangle().fill(p.hairline).frame(height: 1)
             HStack(spacing: 0) {
-                Text("↑↓ 候補 ・ ←→ 辞書 ・ ⏎ コピー ・ esc 閉じる")
+                Text("↑↓ 候補 ・ ⏎ コピー ・ esc / 外クリックで閉じる")
                 if !SelectionReader.isTrusted {
                     Text("・選択テキスト自動入力にはアクセシビリティ許可")
                 }
@@ -550,7 +589,7 @@ private struct PaletteView: View {
                         model.selectCandidate(index)
                     } label: {
                         HStack(spacing: DS.sp4) {
-                            Text(candidate.heading)
+                            Text(candidate.display)
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(selected ? p.accent : p.text)
                                 .lineLimit(1)
@@ -595,20 +634,29 @@ private struct PaletteView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(p.surface)
-        } else if let candidate = model.currentCandidate, let hit = model.currentHit() {
+        } else if let candidate = model.currentCandidate {
             ScrollView {
-                VStack(alignment: .leading, spacing: DS.sp12) {
-                    dictChips(candidate, palette: p)
-                    Text(candidate.heading)
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(p.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(NoteWriter.plainBody(for: hit))
-                        .font(.system(size: 13))
-                        .foregroundStyle(p.text)
-                        .lineSpacing(4)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: DS.sp16) {
+                    ForEach(Array(candidate.hits.enumerated()), id: \.offset) { index, hit in
+                        VStack(alignment: .leading, spacing: DS.sp8) {
+                            if index > 0 {
+                                Rectangle().fill(p.hairline).frame(height: 1)
+                            }
+                            Text(hit.dictTitle)
+                                .font(.system(size: DS.caption, weight: .medium))
+                                .foregroundStyle(p.accent)
+                            Text(candidate.display)
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundStyle(p.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(NoteWriter.plainBody(for: hit))
+                                .font(.system(size: 13))
+                                .foregroundStyle(p.text)
+                                .lineSpacing(4)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                 }
                 .padding(DS.sp16)
             }
@@ -635,32 +683,8 @@ private struct PaletteView: View {
             .background(p.surface)
         }
     }
-
-    private func dictChips(_ candidate: PaletteCandidate, palette p: DSPalette) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(candidate.hits.indices, id: \.self) { index in
-                    let selected = index == model.selectedDict
-                    Button {
-                        model.selectDict(index)
-                    } label: {
-                        Text(candidate.hits[index].dictTitle)
-                            .font(.system(size: DS.caption, weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? p.accent : p.text2)
-                            .lineLimit(1)
-                            .padding(.horizontal, 9)
-                            .frame(height: 22)
-                            .background(
-                                Capsule().fill(selected ? p.accentSoft : p.surface)
-                            )
-                            .overlay(
-                                Capsule().stroke(selected ? p.accent : p.hairline, lineWidth: 1)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
 }
+
+
+
+

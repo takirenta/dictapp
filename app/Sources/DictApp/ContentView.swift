@@ -1284,6 +1284,11 @@ struct ContentView: View {
         guard url.scheme?.lowercased() == "dictapp" else { return }
         if url.host?.lowercased() == "palette" {
             PaletteController.shared.show()
+            if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let value = components.queryItems?.first(where: { $0.name == "q" })?.value,
+               !value.isEmpty {
+                PaletteModel.shared.query = value
+            }
             return
         }
         if let host = url.host, !host.isEmpty, host.lowercased() != "search" { return }

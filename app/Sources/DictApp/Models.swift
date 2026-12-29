@@ -58,4 +58,6 @@ struct PaletteCandidate: Identifiable {
     var id: String { heading }
     let heading: String
     let hits: [Hit]
+
+    var display: String { hits.first.map { NoteWriter.displayHeading($0.heading) } ?? heading }
 }
