@@ -458,7 +458,11 @@ struct ContentView: View {
                 },
                 onAddFolder: {
                     showDictPicker = false
-                    model.pickFolder()
+                    model.addEpwingFolder()
+                },
+                onAddMDictFolder: {
+                    showDictPicker = false
+                    model.addMDictFolder()
                 }
             )
         }

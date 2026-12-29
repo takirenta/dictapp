@@ -110,7 +110,7 @@ struct CandidateRowView: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: DS.sp4) {
                 HStack(alignment: .firstTextBaseline, spacing: DS.sp8) {
-                    Text(highlighted(candidate.heading, query: query, base: palette.text, highlight: palette.accent))
+                    Text(highlighted(candidate.display, query: query, base: palette.text, highlight: palette.accent))
                         .font(.system(size: DS.body, weight: .semibold))
                         .lineLimit(1)
                     Spacer(minLength: 0)
@@ -138,7 +138,7 @@ struct CandidateRowView: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(candidate.heading)、\(candidate.hits.count)冊")
+        .accessibilityLabel("\(candidate.display)、\(candidate.hits.count)冊")
         .accessibilityHint("Return で語釈へ")
         .overlay(alignment: .bottom) {
             Rectangle().fill(palette.hairline).frame(height: 1)
@@ -398,6 +398,8 @@ private struct DictPickerRow: View {
 }
 
 private struct DictPickerFooter: View {
+    let title: String
+    let systemImage: String
     let palette: DSPalette
     let action: () -> Void
     @State private var hovering = false
@@ -405,9 +407,9 @@ private struct DictPickerFooter: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: DS.sp8) {
-                Image(systemName: "folder.badge.plus")
+                Image(systemName: systemImage)
                     .font(.system(size: DS.body))
-                Text("フォルダを追加")
+                Text(title)
                     .font(.system(size: DS.body))
                 Spacer(minLength: 0)
             }
@@ -419,7 +421,7 @@ private struct DictPickerFooter: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .accessibilityLabel("フォルダを追加")
+        .accessibilityLabel(title)
     }
 }
 
@@ -429,6 +431,7 @@ struct DictionaryPickerView: View {
     let palette: DSPalette
     let onSelect: (DictInfo) -> Void
     let onAddFolder: () -> Void
+    let onAddMDictFolder: () -> Void
 
     private var filteredDicts: [DictInfo] {
         let q = filter.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -477,9 +480,20 @@ struct DictionaryPickerView: View {
 
             Rectangle().fill(palette.hairline).frame(height: 1)
 
-            DictPickerFooter(palette: palette, action: onAddFolder)
+            DictPickerFooter(
+                title: "EPWING フォルダを追加…",
+                systemImage: "folder.badge.plus",
+                palette: palette,
+                action: onAddFolder
+            )
+            DictPickerFooter(
+                title: "MDict フォルダを追加…",
+                systemImage: "folder.badge.plus",
+                palette: palette,
+                action: onAddMDictFolder
+            )
         }
-        .frame(width: 300, height: 360)
+        .frame(width: 300, height: 392)
         .background(palette.surface)
     }
 }

@@ -182,6 +182,63 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            Section("辞書") {
+                ForEach(model.folders, id: \.self) { path in
+                    HStack(spacing: DS.sp8) {
+                        Image(systemName: "folder")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(path)
+                            .font(.caption)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Button("削除") {
+                            model.removeEpwingFolder(path)
+                        }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                    }
+                }
+                Button {
+                    model.addEpwingFolder()
+                } label: {
+                    Label("EPWING フォルダを追加…", systemImage: "plus")
+                }
+                Divider()
+                ForEach(model.mdictFolders, id: \.self) { path in
+                    HStack(spacing: DS.sp8) {
+                        Image(systemName: "folder")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(path)
+                            .font(.caption)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Button("削除") {
+                            model.removeMDictFolder(path)
+                        }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                    }
+                }
+                Button {
+                    model.addMDictFolder()
+                } label: {
+                    Label("MDict フォルダを追加…", systemImage: "plus")
+                }
+                HStack(spacing: DS.sp8) {
+                    Text("\(model.dicts.count) 冊")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("再スキャン") {
+                        model.scan()
+                    }
+                    .controlSize(.small)
+                }
+            }
             Section("検索履歴") {
                 if history.items.isEmpty {
                     Text("履歴はありません")

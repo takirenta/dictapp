@@ -71,8 +71,23 @@ final class DictModel: ObservableObject {
     @Published var ftBatchCurrent = ""
     @Published var ftBatchSummary = ""
     private var ftBatchProgress: FTBatchProgress?
-    @Published var folder = NSHomeDirectory() + "/Dictionaries/epwing"
+    @Published var folders: [String] = []
+    @Published var mdictFolders: [String] = []
     @Published var backlinks: [Backlink] = []
+
+    init() {
+        let defaults = UserDefaults.standard
+        if let saved = defaults.stringArray(forKey: "epwingFolders") {
+            folders = saved
+        } else {
+            folders = [NSHomeDirectory() + "/Dictionaries/epwing"]
+        }
+        if let saved = defaults.stringArray(forKey: "mdictFolders") {
+            mdictFolders = saved
+        } else {
+            mdictFolders = [NSHomeDirectory() + "/Dictionaries/mdict_extracted"]
+        }
+    }
 
     private var initialized = false
     private var searchTask: Task<Void, Never>?
@@ -217,33 +232,36 @@ final class DictModel: ObservableObject {
             _ = dict_init()
             initialized = true
         }
-        var buf = [CChar](repeating: 0, count: 1 << 20)
-        let n = buf.withUnsafeMutableBufferPointer { p in
-            scan_books_c(folder, p.baseAddress, Int32(p.count))
-        }
         var out: [DictInfo] = []
-        if n >= 0 {
+        var seen = Set<String>()
+        let fm = FileManager.default
+        for folder in folders where fm.fileExists(atPath: folder) {
+            var buf = [CChar](repeating: 0, count: 1 << 20)
+            let n = buf.withUnsafeMutableBufferPointer { p in
+                scan_books_c(folder, p.baseAddress, Int32(p.count))
+            }
+            guard n >= 0 else { continue }
             let text = String(cString: buf)
             for line in text.split(separator: "\n") {
                 let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
-                if parts.count == 2 {
+                if parts.count == 2, !seen.contains(parts[0]) {
+                    seen.insert(parts[0])
                     out.append(DictInfo(path: parts[0], title: parts[1]))
                 }
             }
         }
-        let mdictRoot = NSHomeDirectory() + "/Dictionaries/mdict_extracted"
-        if FileManager.default.fileExists(atPath: mdictRoot) {
+        for mdictRoot in mdictFolders where fm.fileExists(atPath: mdictRoot) {
             var mdictBuf = [CChar](repeating: 0, count: 1 << 20)
             let mn = mdictBuf.withUnsafeMutableBufferPointer { p in
                 mdict_scan_c(mdictRoot, p.baseAddress, Int32(p.count))
             }
-            if mn >= 0 {
-                let text = String(cString: mdictBuf)
-                for line in text.split(separator: "\n") {
-                    let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
-                    if parts.count == 2 {
-                        out.append(DictInfo(path: parts[0], title: parts[1] + "（MDict）"))
-                    }
+            guard mn >= 0 else { continue }
+            let text = String(cString: mdictBuf)
+            for line in text.split(separator: "\n") {
+                let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+                if parts.count == 2, !seen.contains(parts[0]) {
+                    seen.insert(parts[0])
+                    out.append(DictInfo(path: parts[0], title: parts[1] + "（MDict）"))
                 }
             }
         }
@@ -257,16 +275,52 @@ final class DictModel: ObservableObject {
         status = "\(out.count) 冊を読み込み"
     }
 
+    private func saveFolders() {
+        let defaults = UserDefaults.standard
+        defaults.set(folders, forKey: "epwingFolders")
+        defaults.set(mdictFolders, forKey: "mdictFolders")
+    }
+
+    private var defaultEpwingFolder: String {
+        NSHomeDirectory() + "/Dictionaries/epwing"
+    }
+
+    private var defaultMDictFolder: String {
+        NSHomeDirectory() + "/Dictionaries/mdict_extracted"
+    }
+
+    func addEpwingFolder() {
+        guard let url = chooseFolder(startingAt: folders.last ?? defaultEpwingFolder) else { return }
+        let path = url.path
+        guard !folders.contains(path) else { return }
+        folders.append(path)
+        saveFolders()
+        scan()
+    }
+
+    func addMDictFolder() {
+        guard let url = chooseFolder(startingAt: mdictFolders.last ?? defaultMDictFolder) else { return }
+        let path = url.path
+        guard !mdictFolders.contains(path) else { return }
+        mdictFolders.append(path)
+        saveFolders()
+        scan()
+    }
+
+    func removeEpwingFolder(_ path: String) {
+        folders.removeAll { $0 == path }
+        saveFolders()
+        scan()
+    }
+
+    func removeMDictFolder(_ path: String) {
+        mdictFolders.removeAll { $0 == path }
+        saveFolders()
+        scan()
+    }
+
     func pickFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: folder)
-        if panel.runModal() == .OK, let url = panel.url {
-            folder = url.path
-            scan()
-        }
+        addEpwingFolder()
     }
 
     func reloadSubbooks() {

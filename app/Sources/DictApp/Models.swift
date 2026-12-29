@@ -18,6 +18,7 @@ struct Candidate: Identifiable {
     let hits: [Hit]
 
     var id: String { heading }
+    var display: String { hits.first.map { NoteWriter.displayHeading($0.heading) } ?? heading }
 }
 
 struct DictInfo: Identifiable, Hashable, Sendable {
