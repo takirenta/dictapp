@@ -1,0 +1,39 @@
+# Task: accessibility labels for controls (VoiceOver / UI tests)
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/Components.swift`,
+`app/Sources/DictApp/ContentView.swift`, `app/Sources/DictApp/Palette.swift`, `app/Sources/DictApp/SettingsView.swift`.
+Do NOT touch logic/behavior, layout or other files.
+
+## Context
+- macOS 13+ SwiftUI app, files split. Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- Many controls are custom-drawn (Button with a label composed of Text + Image, or plain shapes) so their
+  accessibility name is often missing or is just an icon.
+
+## Requirements
+Add `.accessibilityLabel(...)` (and `.accessibilityHint(...)` where helpful) to the following, WITHOUT changing visuals:
+1. `ContentView.swift`
+   - left tabs (候補 / お気に入り N / 履歴): label e.g. `"候補"`, `"お気に入り N件"`, `"履歴"`; hint "タブを切り替え".
+   - sort menu: label `"並び順: <現在値>"` hint "候補の並び順を切り替え".
+   - subbook menu: label `"サブブック: <現在のサブブック名>"` hint "サブブックを切り替え".
+   - dict tabs (the pill chips in the reader header): label `"<辞書名>"` (+ "（選択中）" when selected).
+   - candidate rows: combine children (`accessibilityElement(children: .combine)` where needed) and label
+     `"<見出し>、<n>冊"` plus hint "Return で語釈へ".
+   - favorite rows / history rows: label with heading + dict / query + date; the delete buttons: `"お気に入りから削除"`.
+   - the toolbar clear ("x") button, the dictionary picker button (currently shows dictionary name): add labels.
+   - the ref chips (参照チップ): label `"参照: <語>"` hint "クリックで <語> を検索".
+2. `Components.swift`
+   - `PillButton` / `ToolbarButton`: they take a title so SwiftUI usually derives it; still add
+     `.accessibilityLabel(title)` only where the title is an SF Symbol name instead of readable text.
+   - `DictChipView`, `DictPickerRow`, `DictPickerFooter`: labels with the dict title / counts.
+3. `Palette.swift`
+   - palette rows: label `"<見出し>、<n>冊"`, selected state via `.accessibilityAddTraits(.isSelected)`.
+   - the search field: label `"検索語"`.
+4. `SettingsView.swift`: sliders (文字サイズ / 行間) get value labels like `"文字サイズ 15pt"` (`.accessibilityValue`).
+
+Keep everything compiling; do not rename existing symbols. Use `.accessibilityLabel(Text("…"))` or String.
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: accessibility labels for tabs, chips, rows, palette"`.
+Report: diff stat, build tail, commit hash, deviations.

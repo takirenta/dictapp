@@ -1,0 +1,34 @@
+# Task: all-dictionary search should also search auxiliary subbooks (付属資料)
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/DictModel.swift`.
+Do NOT touch other files.
+
+## Context
+- `DictModel.searchAllBooks(dicts:query:method:)` (nonisolated static) loops every dict; for EPWING it
+  does `book_open` → `book_select(h, 0)` → `book_search(...)` → collects `Hit(heading:, segments:, dictTitle: d.title)`,
+  per-book limit 30, global cap 300.
+- Single-dict search already supports subbooks (`book_subbook_count(h)`, `book_subbook_title(h, i, buf, n)`,
+  `book_select(h, sb)`, `subbookIndex`).
+- C API: `book_subbook_count(void*) -> int`, `book_subbook_title(void*, int, char*, int) -> int (0 ok)`,
+  `book_select(void*, int) -> int (0 ok)`.
+
+## Requirements
+- In `searchAllBooks`, for each EPWING book iterate ALL subbooks:
+  ```swift
+  let subCount = max(Int(book_subbook_count(h)), 1)
+  for sb in 0..<subCount { ... book_select(h, Int32(sb)) ... }
+  ```
+  - Per-book budget stays 30 hits total across its subbooks (count them together), global cap 300 stays.
+  - `dictTitle`: subbook 0 → `d.title` (unchanged); subbook > 0 → `"\(d.title)（\(subbook title)）"` where the subbook
+    title comes from `book_subbook_title` (if empty → `"\(d.title)（サブブック\(sb+1)）"`).
+  - Count the book in `booksWithHits` once if any of its subbooks produced hits.
+  - Keep `ebLock` usage exactly as now (single lock around the whole book processing).
+  - Guard `book_select` failures per subbook with `continue`.
+- Also `status` for single-dict remains untouched.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: all-dict search iterates subbooks (付属資料 etc.)"`.
+Report: diff stat, build tail, commit hash, deviations.

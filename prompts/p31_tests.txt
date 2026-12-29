@@ -1,0 +1,48 @@
+# Task: first tests — Rust unit tests + Swift test target for pure helpers
+
+Repo (worktree root = cwd): dictapp. Edit `core/src/mdict.rs` (add #[cfg(test)] mod), `core/src/lib.rs` (add #[cfg(test)] mod if useful),
+`app/Package.swift` (add a test target), and create `app/Tests/DictAppTests/DictAppTests.swift`.
+Do NOT touch other files.
+
+## Context
+- Core crate `dictcore` (Rust): `mdict.rs` has `html_to_text(html: &str) -> String` (strips tags, keeps
+  `[[I:<src>]]` markers for `<img src>`), `search`, `resource`. `lib.rs` has `ft_build`, `scan_books`, C ABI fns.
+  Build/test: `cd core && cargo test --release` (it links libeb via build.rs; release profile).
+- App: SwiftPM executable target `DictApp` (Sources/DictApp, 10 files). Pure helpers worth testing:
+  - `DictModel.markerClose(_:from:)`, `DictModel.plainFromMarkers(_:)`, `DictModel.stripGaijiMarkers(_:)`
+  - `DictModel.fnv1a64(_:)`, `DictModel.fullTextIndexURL(for:)` (last path component == 16-hex + ".sqlite")
+  - `DictModel.segments(from:book:)` needs a book pointer → skip.
+  - `NoteTemplate.expand(...)` / `NoteWriter` placeholder replacement (check actual names in NoteWriter.swift)
+  - `highlighted(_:query:base:highlight:)` returns AttributedString containing the query run(s) with a
+    background color attribute — assert on `runs` or on `attributedString.runs.map(\.attributes)`.
+  - `DictModel` static funcs are `nonisolated static` (good). `DictModel` class is @MainActor — accessing
+    static nonisolated members from tests should work without MainActor.
+
+## Requirements
+1. Rust tests in `core/src/mdict.rs`:
+   - `html_to_text`: `"<b>民主</b>主義<br>テスト"` → contains "民主主義\nテスト"; `&amp;` `&#1234;` decode;
+     `<img src="abc.png">` → `[[I:abc.png]]`; `<script>x</script>` dropped; nesting/`<div>` newlines.
+   - Add a couple of edge cases (empty string, no tags).
+2. Swift test target in `app/Package.swift`:
+   ```swift
+   .testTarget(name: "DictAppTests", dependencies: ["DictApp"], path: "Tests/DictAppTests")
+   ```
+   (Executable targets ARE testable on macOS SwiftPM 5.9 — `@testable import DictApp`. If SwiftPM refuses to
+   link an executable target as a dependency, report it and instead move the pure helpers into a small library
+   target? NO — don't restructure; just report and provide the Rust tests as the deliverable.)
+3. `app/Tests/DictAppTests/DictAppTests.swift` with XCTest cases:
+   - markerClose/plainFromMarkers: nested `[[R:[[G:1:46677]]みん‐しゅ【民主】]]` → plainFromMarkers == "みん‐しゅ【民主】"
+   - plainFromMarkers drops `[[I:abc.png]]` and `[[G:0:123]]`
+   - fnv1a64("a") == 0xaf63dc4c8601ec8c ; fullTextIndexURL(for:"/x/y").lastPathComponent has 16 hex chars + ".sqlite"
+   - NoteTemplate expand: `{{見出し}}`/`{{リンク}}` substitution (use the real API names found in NoteWriter.swift)
+   - highlighted(): result has at least one run whose attributes contain a backgroundColor and the string contains
+     the original text unchanged (AttributedString characters == text).
+4. Run:
+   ```
+   cd core && cargo test --release 2>&1 | tail -15
+   cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test 2>&1 | tail -20
+   ```
+   Both must pass (or, for the Swift target, report the exact SwiftPM limitation).
+
+Commit: `git add -A && git commit -m "test: Rust html_to_text/marker tests, Swift XCTest for pure helpers"`.
+Report: test outputs tail, commit hash, deviations.

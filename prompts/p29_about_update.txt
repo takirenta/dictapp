@@ -1,0 +1,56 @@
+# Task: About window, Help link, and "アップデートを確認" (GitHub releases)
+
+Repo (worktree root = cwd): dictapp. Edit `app/Sources/DictApp/DictApp.swift` and add a new file
+`app/Sources/DictApp/AboutView.swift`. Do NOT touch other files.
+
+## Context
+- `DictApp.swift`: `@main struct DictApp: App` with `WindowGroup("DictApp"){ ContentView() }`, `.commands { ReadingModeCommands() }`,
+  `Settings { SettingsView() }`, and a `MenuBarExtra`.
+- macOS 13+, SwiftUI. Build: `cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- Version strings: Info.plist has `CFBundleShortVersionString` (set by scripts/build_app.sh; for the debug binary fallback to "dev"). Repo: https://github.com/takirenta/dictapp
+- Credits to show: EB Library (libeb) — Motoyuki Kasahara, BSD-3-Clause; wodix — MIT.
+
+## Requirements
+
+### 1. About window (replace the standard About panel)
+- New scene in `DictApp`:
+  ```swift
+  Window("DictApp について", id: "about") { AboutView() }
+      .windowResizability(.contentSize)
+  ```
+- In `DictApp.body.commands`, add before `ReadingModeCommands()`:
+  ```swift
+  CommandGroup(replacing: .appInfo) {
+      Button("DictApp について") { openWindow(id: "about") }   // use @Environment(\.openWindow)
+  }
+  ```
+  (Commands structs can use `@Environment(\.openWindow) private var openWindow`.)
+- `AboutView.swift`: a small fixed-width (320pt) VStack:
+  - app icon (`NSApp.applicationIconImage`, 96pt), app name "DictApp" (title2 bold), version line
+    `バージョン <CFBundleShortVersionString>（<CFBundleVersion>）` (fallback "dev")
+  - one-line description: 「EPWING / MDict 辞書ビューア（macOS）」
+  - credits section (caption, p.text3-like gray): "クレジット: EB Library (libeb) — Motoyuki Kasahara (BSD-3-Clause) ／ wodix (MIT)"
+  - a Link "GitHub リポジトリ" → https://github.com/takirenta/dictapp
+  Keep it simple, no dependencies on DSPalette (use system colors).
+
+### 2. Help menu
+- `CommandGroup(replacing: .help) { Button("DictApp ヘルプ") { NSWorkspace.shared.open(URL(string: "https://github.com/takirenta/dictapp#readme")!) } }`
+
+### 3. アップデートを確認… (lightweight, no Sparkle)
+- `CommandGroup(after: .appInfo)` add `Button("アップデートを確認…") { UpdateChecker.check() }`.
+- New `enum UpdateChecker` (can live in AboutView.swift):
+  - `static func check()`: read current version from `Bundle.main.infoDictionary?["CFBundleShortVersionString"]` (fallback "dev").
+  - `URLSession.shared.dataTask` GET `https://api.github.com/repos/takirenta/dictapp/releases/latest` with header
+    `Accept: application/vnd.github+json` and `User-Agent: DictApp`. Decode JSON (JSONSerialization) for `tag_name`
+    and `html_url`.
+  - On main thread show `NSAlert`: if `tag_name` (strip leading "v") == current → 「最新です（vX）」;
+    if different → 「新しい版があります: <tag_name>」with buttons 「開く」(opens html_url) and 「閉じる」.
+    On network error → NSAlert 「確認できませんでした: <error>」.
+  - Make NSApp activate first so the alert is visible.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: About window, Help link, update check against GitHub releases"`.
+Report: diff stat, build tail, commit hash, deviations.
