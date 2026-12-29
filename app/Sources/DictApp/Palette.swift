@@ -143,6 +143,9 @@ final class PaletteModel: ObservableObject {
     }
 
     private static func loadDictsIfNeeded() -> [DictInfo] {
+        // Prefer the app's configured dictionary list (Settings → 辞書, MDict included).
+        let shared = DictModel.shared.dicts
+        if !shared.isEmpty { return shared }
         if let cached = cachedDicts { return cached }
         _ = dict_init()
         let root = ("~/Dictionaries/epwing" as NSString).expandingTildeInPath
@@ -661,5 +664,3 @@ private struct PaletteView: View {
     }
 
 }
-
-
