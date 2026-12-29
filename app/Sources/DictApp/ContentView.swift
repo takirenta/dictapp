@@ -913,6 +913,25 @@ struct ContentView: View {
                     referenceRow(refTerms, palette: p)
                         .padding(.top, DS.sp16)
                 }
+                if !model.backlinks.isEmpty {
+                    HStack(spacing: DS.sp8) {
+                        Text("参照元:")
+                            .font(.system(size: DS.caption))
+                            .foregroundStyle(p.text3)
+                            .lineLimit(1)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: DS.sp8) {
+                                ForEach(model.backlinks) { b in
+                                    BacklinkChipView(title: b.term, count: b.count, palette: p) {
+                                        model.setQueryAndSearch(b.term)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, DS.sp16)
+                }
                 actionRow(hit, palette: p)
             }
             .frame(maxWidth: 660, alignment: .leading)
@@ -922,6 +941,9 @@ struct ContentView: View {
             .frame(maxWidth: .infinity)
         }
         .background(p.surface)
+        .task(id: hit.dictTitle + "|" + hit.heading) {
+            model.loadBacklinks(for: NoteWriter.normalizedHeading(hit.heading))
+        }
     }
 
     /// Split button: pill copies the citation; the chevron opens a small menu (plain citation / body only).

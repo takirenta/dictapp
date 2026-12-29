@@ -90,6 +90,16 @@ struct CandidateRowView: View {
         raw = DictModel.stripGaijiMarkers(raw)
         raw = raw.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedQuery.isEmpty,
+           let match = raw.range(of: trimmedQuery, options: [.caseInsensitive, .diacriticInsensitive]) {
+            let start = raw.index(match.lowerBound, offsetBy: -36, limitedBy: raw.startIndex) ?? raw.startIndex
+            let end = raw.index(match.upperBound, offsetBy: 64, limitedBy: raw.endIndex) ?? raw.endIndex
+            var window = String(raw[start..<end])
+            if start > raw.startIndex { window = "…" + window }
+            if end < raw.endIndex { window += "…" }
+            return window
+        }
         if raw.count > 80 {
             return String(raw.prefix(80)) + "…"
         }
@@ -308,6 +318,44 @@ struct RefChipView: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .accessibilityLabel("参照: \(title)")
+        .accessibilityHint("クリックで \(title) を検索")
+    }
+}
+
+struct BacklinkChipView: View {
+    let title: String
+    let count: Int
+    let palette: DSPalette
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DS.sp4) {
+                Text(title)
+                    .font(.system(size: DS.caption))
+                    .foregroundStyle(palette.text)
+                    .lineLimit(1)
+                if count > 1 {
+                    Text("\(count)冊")
+                        .font(.system(size: 10))
+                        .foregroundStyle(palette.text3)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, DS.sp8)
+            .frame(height: 22)
+            .background(
+                RoundedRectangle(cornerRadius: 999, style: .continuous)
+                    .fill(palette.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 999, style: .continuous)
+                    .stroke(palette.hairline, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 999, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(count > 1 ? "参照元: \(title)（\(count)冊）" : "参照元: \(title)")
         .accessibilityHint("クリックで \(title) を検索")
     }
 }

@@ -8,6 +8,12 @@ enum CandidateSort: String {
     case kana
 }
 
+struct Backlink: Identifiable, Equatable {
+    let term: String
+    let count: Int
+    var id: String { term }
+}
+
 /// Thread-safe progress/result box shared between the detached index builder and the main actor.
 final class FTBatchProgress: @unchecked Sendable {
     private let lock = NSLock()
@@ -66,9 +72,12 @@ final class DictModel: ObservableObject {
     @Published var ftBatchSummary = ""
     private var ftBatchProgress: FTBatchProgress?
     @Published var folder = NSHomeDirectory() + "/Dictionaries/epwing"
+    @Published var backlinks: [Backlink] = []
 
     private var initialized = false
     private var searchTask: Task<Void, Never>?
+    private var backlinkTask: Task<Void, Never>?
+    private var backlinkGeneration = 0
     private var lastHits: [Hit] = []
 
     /// libeb is not safe for concurrent use across books; serialize every libeb call.
@@ -144,6 +153,61 @@ final class DictModel: ObservableObject {
             try? await Task.sleep(nanoseconds: 250_000_000)
             guard !Task.isCancelled else { return }
             self?.search()
+        }
+    }
+
+    /// Load headings across all EPWING full-text indexes that point back to `term`.
+    func loadBacklinks(for term: String) {
+        backlinkTask?.cancel()
+        backlinks = []
+        backlinkGeneration &+= 1
+        let gen = backlinkGeneration
+        let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let dbPaths = dicts
+            .filter { !$0.isMDict }
+            .map { Self.fullTextIndexURL(for: $0.path).path }
+            .filter { FileManager.default.fileExists(atPath: $0) }
+        guard !dbPaths.isEmpty else { return }
+        let model = self
+        backlinkTask = Task.detached(priority: .utility) { [dbPaths, trimmed] in
+            var order: [String] = []
+            var counts: [String: Int] = [:]
+            var processed = 0
+            let bufSize = 1 << 20
+            for dbPath in dbPaths {
+                if Task.isCancelled || processed > 400 { break }
+                var buf = [CChar](repeating: 0, count: bufSize)
+                let n = dbPath.withCString { dbC in
+                    trimmed.withCString { termC in
+                        buf.withUnsafeMutableBufferPointer { p in
+                            ft_backlinks_c(dbC, termC, 10, p.baseAddress, Int32(p.count))
+                        }
+                    }
+                }
+                guard n > 0 else { continue }
+                let text = String(cString: buf)
+                for line in text.split(separator: "\n") {
+                    if processed > 400 { break }
+                    processed += 1
+                    let word = NoteWriter.normalizedHeading(String(line))
+                    guard !word.isEmpty else { continue }
+                    if counts[word] == nil { order.append(word) }
+                    counts[word, default: 0] += 1
+                }
+            }
+            guard !Task.isCancelled else { return }
+            let sorted = order
+                .map { Backlink(term: $0, count: counts[$0] ?? 1) }
+                .sorted { lhs, rhs in
+                    if lhs.count != rhs.count { return lhs.count > rhs.count }
+                    return lhs.term < rhs.term
+                }
+            let capped = Array(sorted.prefix(24))
+            await MainActor.run {
+                guard model.backlinkGeneration == gen, !Task.isCancelled else { return }
+                model.backlinks = capped
+            }
         }
     }
 
