@@ -265,6 +265,10 @@ final class DictModel: ObservableObject {
                 }
             }
         }
+        for item in UserDict.scan(folder: UserDict.folderPath) where !seen.contains(item.path) {
+            seen.insert(item.path)
+            out.append(DictInfo(path: item.path, title: item.title + "（ユーザー辞書）"))
+        }
         out.sort { $0.title < $1.title }
         dicts = out
         if selected == nil || !out.contains(where: { $0.path == selected }) {
@@ -328,7 +332,7 @@ final class DictModel: ObservableObject {
             subbookTitles = []
             return
         }
-        if path.hasSuffix(".mdx") {
+        if path.hasSuffix(".mdx") || path.hasSuffix(".usrdict") {
             subbookTitles = []
             subbookIndex = 0
             return
@@ -447,6 +451,20 @@ final class DictModel: ObservableObject {
             let meth = Int32(method)
             let work = Task.detached(priority: .userInitiated) {
                 Self.searchMDictFile(path: path, query: q, method: meth, limit: 30, title: title)
+            }
+            Task { @MainActor [weak self] in
+                let result = await work.value
+                guard let self, self.searchGeneration == gen else { return }
+                self.setHits(result)
+                SearchHistoryStore.shared.setCount(result.count, for: q)
+                self.status = "\(result.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)"
+            }
+            return
+        }
+        if path.hasSuffix(".usrdict") {
+            let meth = Int32(method)
+            let work = Task.detached(priority: .userInitiated) {
+                UserDict.search(path: path, query: q, method: meth, limit: 30, title: title)
             }
             Task { @MainActor [weak self] in
                 let result = await work.value
@@ -847,6 +865,15 @@ final class DictModel: ObservableObject {
         var booksWithHits = 0
         for d in dicts {
             if out.count >= maxTotal { break }
+            if d.path.hasSuffix(".usrdict") {
+                let limit = min(perBook, maxTotal - out.count)
+                let hits = UserDict.search(path: d.path, query: q, method: method, limit: limit, title: d.title)
+                if !hits.isEmpty {
+                    out.append(contentsOf: hits.prefix(maxTotal - out.count))
+                    booksWithHits += 1
+                }
+                continue
+            }
             if d.path.hasSuffix(".mdx") {
                 let limit = min(perBook, maxTotal - out.count)
                 let hits = Self.searchMDictFile(path: d.path, query: q, method: method, limit: Int32(limit), title: d.title)

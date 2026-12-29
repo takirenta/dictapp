@@ -1,0 +1,113 @@
+import Foundation
+
+/// User-authored dictionary: plain-text files placed in `~/Dictionaries/userdict`.
+///
+/// File format (`*.usrdict`, UTF-8):
+/// ```
+/// # title: マイ辞書
+/// ## 見出し
+/// 本文（複数行可）
+/// ## 次の見出し
+/// 本文…
+/// ```
+/// `# title:` は任意（なければファイル名を使う）。`## ` で始まる行が見出し。
+enum UserDict {
+    struct Entry: Sendable {
+        let heading: String
+        let body: String
+    }
+
+    struct Loaded: Sendable {
+        let title: String
+        let entries: [Entry]
+    }
+
+    static let fileExtension = "usrdict"
+
+    static var folderPath: String {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Dictionaries/userdict", isDirectory: true).path
+    }
+
+    static func parse(text: String, fallbackTitle: String) -> Loaded {
+        var title = fallbackTitle
+        var entries: [Entry] = []
+        var currentHeading: String?
+        var bodyLines: [String] = []
+
+        func flush() {
+            if let h = currentHeading {
+                let body = bodyLines.joined(separator: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                entries.append(Entry(heading: h, body: body))
+            }
+            currentHeading = nil
+            bodyLines = []
+        }
+
+        for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = String(raw).replacingOccurrences(of: "\r", with: "")
+            if currentHeading == nil, line.hasPrefix("# title:") || line.hasPrefix("#title:") {
+                let rest = line.split(separator: ":", maxSplits: 1).last.map(String.init) ?? ""
+                let t = rest.trimmingCharacters(in: .whitespaces)
+                if !t.isEmpty { title = t }
+                continue
+            }
+            if line.hasPrefix("## ") || line.hasPrefix("##　") {
+                flush()
+                currentHeading = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "　 "))
+                continue
+            }
+            if currentHeading != nil {
+                bodyLines.append(line)
+            }
+        }
+        flush()
+        return Loaded(title: title, entries: entries)
+    }
+
+    static func load(path: String) -> Loaded? {
+        guard let data = FileManager.default.contents(atPath: path),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+        return parse(text: text, fallbackTitle: name)
+    }
+
+    /// Returns (path, title) of every readable `*.usrdict` file in the folder.
+    static func scan(folder: String) -> [(path: String, title: String)] {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: folder) else { return [] }
+        var out: [(String, String)] = []
+        for name in names.sorted() where name.hasSuffix("." + fileExtension) {
+            let path = (folder as NSString).appendingPathComponent(name)
+            guard let loaded = load(path: path), !loaded.entries.isEmpty else { continue }
+            out.append((path, loaded.title))
+        }
+        return out
+    }
+
+    nonisolated static func matches(heading: String, query: String, method: Int32) -> Bool {
+        let normalized = NoteWriter.normalizedHeading(heading)
+        switch method {
+        case 2:
+            return heading == query || normalized == query
+        case 1:
+            return heading.hasSuffix(query) || normalized.hasSuffix(query)
+        default:
+            return heading.hasPrefix(query) || normalized.hasPrefix(query)
+        }
+    }
+
+    nonisolated static func search(path: String, query: String, method: Int32, limit: Int, title: String) -> [Hit] {
+        guard let loaded = load(path: path) else { return [] }
+        var out: [Hit] = []
+        for e in loaded.entries {
+            if out.count >= limit { break }
+            if matches(heading: e.heading, query: query, method: method) {
+                out.append(Hit(heading: e.heading, segments: [.text(e.body)], dictTitle: title))
+            }
+        }
+        return out
+    }
+}
