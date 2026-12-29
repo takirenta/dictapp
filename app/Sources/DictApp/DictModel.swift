@@ -407,7 +407,7 @@ final class DictModel: ObservableObject {
             }
             let dbPath = dbURL.path
             let work = Task.detached(priority: .userInitiated) {
-                Self.searchFullText(dbPath: dbPath, query: q, limit: 100, title: title)
+                Self.searchFullText(dbPath: dbPath, query: q, limit: 100, title: title, bookPath: path)
             }
             Task { @MainActor [weak self] in
                 let result = await work.value
@@ -526,7 +526,7 @@ final class DictModel: ObservableObject {
         for d in dicts {
             if out.count >= maxTotal { break }
             let dbPath = fullTextIndexURL(for: d.path).path
-            let hits = searchFullText(dbPath: dbPath, query: q, limit: perBook, title: d.title)
+            let hits = searchFullText(dbPath: dbPath, query: q, limit: perBook, title: d.title, bookPath: d.path)
             if !hits.isEmpty {
                 out.append(contentsOf: hits.prefix(maxTotal - out.count))
                 booksWithHits += 1
@@ -787,22 +787,36 @@ final class DictModel: ObservableObject {
         return out
     }
 
-    nonisolated static func searchFullText(dbPath: String, query: String, limit: Int32, title: String) -> [Hit] {
+    nonisolated static func searchFullText(dbPath: String, query: String, limit: Int32, title: String, bookPath: String) -> [Hit] {
         var buf = [CChar](repeating: 0, count: 4 << 20)
         let n = buf.withUnsafeMutableBufferPointer { p in
             ft_search_c(dbPath, query, limit, p.baseAddress, Int32(p.count))
         }
         guard n > 0 else { return [] }
         let text = String(cString: buf)
+        ebLock.lock()
+        defer { ebLock.unlock() }
+        let h = book_open(bookPath)
+        defer { if let h { book_close(h) } }
         var out: [Hit] = []
         for line in text.split(separator: "\n") {
             let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 2 else { continue }
             let heading = stripGaijiMarkers(parts[0])
-            let body = stripLeadingHeading(stripGaijiMarkers(parts[1]), heading: heading)
+            let segs: [Segment]
+            if let h {
+                var parsed = segments(from: parts[1], book: h)
+                if let first = parsed.first, case .text(let t) = first,
+                   t.trimmingCharacters(in: .whitespacesAndNewlines) == heading {
+                    parsed.removeFirst()
+                }
+                segs = parsed
+            } else {
+                segs = [.text(stripLeadingHeading(stripGaijiMarkers(parts[1]), heading: heading))]
+            }
             out.append(Hit(
                 heading: heading,
-                segments: [.text(body)],
+                segments: segs,
                 dictTitle: title
             ))
         }
