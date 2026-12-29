@@ -13,6 +13,6 @@ hdiutil create \
     -srcfolder build/DictApp.app \
     -ov \
     -format UDZO \
-    build/DictApp-1.23.0-beta.dmg
+    build/DictApp-1.24.0-beta.dmg
 
-echo "${ROOT_DIR}/build/DictApp-1.23.0-beta.dmg"
+echo "${ROOT_DIR}/build/DictApp-1.24.0-beta.dmg"

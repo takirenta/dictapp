@@ -110,6 +110,7 @@ struct ContentView: View {
     @FocusState private var queryFocused: Bool
     @State private var dictHovering = false
     @State private var newWordSheet = false
+    @State private var newWordHeading = ""
     @State private var newWordBody = ""
     @State private var toastMessage: String?
     @State private var toastSerial = 0
@@ -276,6 +277,16 @@ struct ContentView: View {
         }
 
         if flags == [.command] {
+            if chars == "f" {
+                queryFocused = true
+                return true
+            }
+            if event.keyCode == 51 {   // ⌘⌫: clear the query
+                model.query = ""
+                model.searchNow()
+                queryFocused = true
+                return true
+            }
             if chars == "c" {
                 guard !editingText, let hit = currentHit else { return false }
                 copyCitation(hit)
@@ -319,25 +330,6 @@ struct ContentView: View {
         return false
     }
 
-    private func isInUserDict(_ hit: Hit) -> Bool {
-        let heading = NoteWriter.displayHeading(hit.heading)
-        let file = (UserDict.folderPath as NSString).appendingPathComponent("mine.usrdict")
-        guard let text = try? String(contentsOfFile: file, encoding: .utf8) else { return false }
-        return text.contains("\n## \(heading)\n")
-    }
-
-    private func addToUserDict(_ hit: Hit) {
-        let heading = NoteWriter.displayHeading(hit.heading)
-        let body = NoteWriter.plainBody(for: hit)
-        do {
-            try UserDict.append(heading: heading, body: body)
-            model.scan()
-            showToast("「\(heading)」をユーザー辞書に追加しました")
-        } catch {
-            showToast("ユーザー辞書に追加できません: \(error.localizedDescription)")
-        }
-    }
-
     /// Register a brand-new word (from the no-hit panel) into the user dictionary.
     private func addNewUserWord(heading: String, body: String) {
         do {
@@ -351,20 +343,24 @@ struct ContentView: View {
     }
 
     private func newWordSheet(_ p: DSPalette) -> some View {
-        let heading = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let heading = newWordHeading.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canSave = !heading.isEmpty &&
+            !newWordBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(alignment: .leading, spacing: DS.sp12) {
             Text("ユーザー辞書に新規登録")
                 .font(.system(size: DS.read, weight: .semibold))
                 .foregroundStyle(p.text)
-            HStack(spacing: DS.sp4) {
-                Text("見出し")
-                    .font(.system(size: DS.caption))
-                    .foregroundStyle(p.text3)
-                Text(heading)
-                    .font(.system(size: DS.body, weight: .semibold))
-                    .foregroundStyle(p.text)
-                    .lineLimit(1)
-            }
+            Text("見出し")
+                .font(.system(size: DS.caption))
+                .foregroundStyle(p.text3)
+            TextField("見出し（語）", text: $newWordHeading)
+                .textFieldStyle(.plain)
+                .font(.system(size: DS.body, weight: .semibold))
+                .foregroundStyle(p.text)
+                .padding(.horizontal, DS.sp8)
+                .frame(width: 380, height: DS.controlH)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(p.surface))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(p.hairline, lineWidth: 1))
             Text("語釈（複数行可）")
                 .font(.system(size: DS.caption))
                 .foregroundStyle(p.text3)
@@ -385,7 +381,7 @@ struct ContentView: View {
                     newWordSheet = false
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(newWordBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!canSave)
             }
         }
         .padding(DS.sp16)
@@ -1146,13 +1142,6 @@ struct ContentView: View {
             PillButton(title: "ノート", primary: false, palette: p) {
                 saveNote(for: hit)
             }
-            let already = isInUserDict(hit)
-            PillButton(title: already ? "✓ 追加済み" : "ユーザー辞書に追加", primary: false, palette: p) {
-                addToUserDict(hit)
-            }
-            .disabled(already)
-            .accessibilityLabel(already ? "ユーザー辞書に追加済み" : "ユーザー辞書に追加")
-            .accessibilityHint("この項目を見出し・本文のままユーザー辞書（マイ辞書）に追加")
             Spacer(minLength: 0)
         }
         .padding(.top, DS.sp16)
@@ -1205,6 +1194,7 @@ struct ContentView: View {
 
             if !trimmed.isEmpty {
                 PillButton(title: "この語をユーザー辞書に新規登録", primary: false, palette: p) {
+                    newWordHeading = trimmed
                     newWordBody = ""
                     newWordSheet = true
                 }
@@ -1267,7 +1257,18 @@ struct ContentView: View {
         if trimmed.isEmpty {
             emptyState("語を入力して検索", palette: p)
         } else if model.hits.isEmpty {
-            noHitPanel(p)
+            if model.isSearching {
+                VStack(spacing: DS.sp8) {
+                    ProgressView().controlSize(.small)
+                    Text("検索中…")
+                        .font(.system(size: DS.body))
+                        .foregroundStyle(p.text3)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(p.surface)
+            } else {
+                noHitPanel(p)
+            }
         } else if let candidate = currentCandidate {
             readerContent(candidate, palette: p)
         } else {
@@ -1326,6 +1327,11 @@ struct ContentView: View {
             model.scan()
             model.search()
             syncSelection()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .dictAppNewWord)) { _ in
+            newWordHeading = ""
+            newWordBody = ""
+            newWordSheet = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .dictAppFocusSearch)) { _ in
             queryFocused = true

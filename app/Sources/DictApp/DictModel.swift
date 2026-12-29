@@ -62,6 +62,7 @@ final class DictModel: ObservableObject {
     @Published var subbookIndex = 0
     @Published var subbookTitles: [String] = []
     @Published var hits: [Hit] = []
+    @Published var isSearching = false
     private var isScanning = false
     @Published var candidates: [Candidate] = []
     @Published var status = ""
@@ -107,6 +108,7 @@ final class DictModel: ObservableObject {
     private func setHits(_ newHits: [Hit]) {
         lastHits = newHits
         hits = newHits
+        isSearching = false
         rebuildCandidates()
     }
 
@@ -407,6 +409,7 @@ final class DictModel: ObservableObject {
         searchGeneration &+= 1
         let gen = searchGeneration
         guard !q.isEmpty else { setHits([]); status = ""; return }
+        isSearching = true
         SearchHistoryStore.shared.record(q)
         let t0 = Date()
         if fullText {

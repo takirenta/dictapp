@@ -101,7 +101,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release
 
 このコマンドはバンドル化されていない実行ファイル `app/.build/release/DictApp` を生成します。
 
-DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-1.23.0-beta.dmg` を生成します。
+DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-1.24.0-beta.dmg` を生成します。
 
 ```sh
 bash scripts/make_dmg.sh
@@ -127,8 +127,7 @@ bash scripts/make_dmg.sh
 - `# title:` は任意（無ければファイル名）
 - `## ` で始まる行が見出し、次の `## ` までが本文
 - 前方一致・後方一致・完全一致・全辞書検索の対象（全文検索は未対応）
-- 語釈の下の「ユーザー辞書に追加」で、その見出しと本文を `mine.usrdict` に保存（追加済みなら「✓ 追加済み」）
-- 検索して0件のときは「この語をユーザー辞書に新規登録」から、新語を語釈つきでその場で登録できる
+- 新語の登録: メニュー「辞書 → 新しい語をユーザー辞書に登録…」（`⌘⇧U`）で見出し＋語釈を入力。検索して0件のときは「この語をユーザー辞書に新規登録」から同じシートを開ける（見出しに検索語が入る）
 
 ## MDict 辞書の置き場所
 

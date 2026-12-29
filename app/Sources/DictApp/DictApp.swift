@@ -72,6 +72,7 @@ struct DictApp: App {
 extension Notification.Name {
     static let dictAppFocusSearch = Notification.Name("DictAppFocusSearch")
     static let dictAppClearSearch = Notification.Name("DictAppClearSearch")
+    static let dictAppNewWord = Notification.Name("DictAppNewWord")
 }
 
 struct SearchCommands: Commands {
@@ -110,6 +111,11 @@ struct DictFolderCommands: Commands {
             Button("MDict フォルダを追加…") { DictModel.shared.addMDictFolder() }
             Divider()
             Button("再スキャン") { DictModel.shared.scan() }
+            Divider()
+            Button("新しい語をユーザー辞書に登録…") {
+                NotificationCenter.default.post(name: .dictAppNewWord, object: nil)
+            }
+            .keyboardShortcut("u", modifiers: [.command, .shift])
         }
     }
 }
