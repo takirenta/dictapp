@@ -54,6 +54,8 @@ struct SettingsView: View {
                 HStack(spacing: 12) {
                     Text("文字サイズ")
                     Slider(value: $fontSize, in: 12...24, step: 1)
+                        .accessibilityLabel("文字サイズ")
+                        .accessibilityValue("\(Int(fontSize))pt")
                     Text("\(Int(fontSize)) pt")
                         .monospacedDigit()
                         .frame(width: 48, alignment: .trailing)
@@ -61,6 +63,8 @@ struct SettingsView: View {
                 HStack(spacing: 12) {
                     Text("行間")
                     Slider(value: $lineHeight, in: 1.4...2.0, step: 0.05)
+                        .accessibilityLabel("行間")
+                        .accessibilityValue(String(format: "%.2f", lineHeight))
                     Text(String(format: "%.2f", lineHeight))
                         .monospacedDigit()
                         .frame(width: 48, alignment: .trailing)

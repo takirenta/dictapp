@@ -444,6 +444,8 @@ struct ContentView: View {
         }
         .buttonStyle(.plain)
         .onHover { dictHovering = $0 }
+        .accessibilityLabel("辞書: \(currentDictTitle)")
+        .accessibilityHint("辞書を切り替え")
         .popover(isPresented: $showDictPicker, arrowEdge: .bottom) {
             DictionaryPickerView(
                 model: model,
@@ -511,7 +513,7 @@ struct ContentView: View {
         }
     }
 
-    private func tabButton(_ tab: LeftTab, label: String, palette p: DSPalette) -> some View {
+    private func tabButton(_ tab: LeftTab, label: String, accessibilityLabel: String, palette p: DSPalette) -> some View {
         let selected = leftTab == tab
         return Button {
             leftTab = tab
@@ -532,15 +534,17 @@ struct ContentView: View {
                 hoveredTab = nil
             }
         }
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityHint("タブを切り替え")
     }
 
     private func leftTabs(_ p: DSPalette) -> some View {
         let favCount = favorites.items.count
         let favLabel = favCount > 0 ? "★お気に入り \(favCount)" : "お気に入り \(favCount)"
         return HStack(spacing: 0) {
-            tabButton(.candidates, label: "候補", palette: p)
-            tabButton(.favorites, label: favLabel, palette: p)
-            tabButton(.history, label: "履歴", palette: p)
+            tabButton(.candidates, label: "候補", accessibilityLabel: "候補", palette: p)
+            tabButton(.favorites, label: favLabel, accessibilityLabel: "お気に入り \(favCount)件", palette: p)
+            tabButton(.history, label: "履歴", accessibilityLabel: "履歴", palette: p)
         }
         .frame(height: 28)
         .background(p.surface2)
@@ -564,6 +568,8 @@ struct ContentView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
+        .accessibilityLabel("並び順: \(candidateSort == .kana ? "辞書順" : "既定順")")
+        .accessibilityHint("候補の並び順を切り替え")
     }
 
     private func candidatesContent(_ p: DSPalette) -> some View {
@@ -795,6 +801,8 @@ struct ContentView: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
+            .accessibilityLabel("サブブック: \(current)")
+            .accessibilityHint("サブブックを切り替え")
         }
     }
 
