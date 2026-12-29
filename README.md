@@ -6,19 +6,19 @@ EPWING 辞書ビューアの新しい macOS アプリです。UI は SwiftUI、E
 
 ライト:
 
-![ライト](docs/screenshots/v11-light.png)
+![ライト](docs/screenshots/v16-light.png)
 
 ダーク:
 
-![ダーク](docs/screenshots/v11-dark.png)
+![ダーク](docs/screenshots/v16-dark.png)
 
 本文の配色「セピア」:
 
-![セピア](docs/screenshots/v11-sepia.png)
+![セピア](docs/screenshots/v16-sepia.png)
 
 呼び出しパレット (`⌃⌥K`):
 
-![呼び出しパレット](docs/screenshots/v11-palette.png)
+![呼び出しパレット](docs/screenshots/v16-palette.png)
 
 ## 現状の機能
 
@@ -92,7 +92,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release
 
 このコマンドはバンドル化されていない実行ファイル `app/.build/release/DictApp` を生成します。
 
-DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-1.5.0-beta.dmg` を生成します。
+DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-1.5.1-beta.dmg` を生成します。
 
 ```sh
 bash scripts/make_dmg.sh

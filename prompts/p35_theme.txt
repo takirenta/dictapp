@@ -1,0 +1,69 @@
+# Task: color theme pass — Apple HIG tokens + WCAG AA contrast (light / dark / sepia)
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/DesignSystem.swift` and
+`app/Sources/DictApp/Components.swift` (only the PillButton foreground line). Do NOT touch other files.
+
+## Context
+- `DesignSystem.swift`: `enum DS { static func palette(scheme:paper:) -> DSPalette }` and
+  `struct DSPalette { bg, surface, surface2, text, text2, text3, accent, accentSoft, hairline, rowHover }`
+  with `static let light` / `static let dark`; sepia is a partial override that only replaces
+  surface/text/text2 today (bg/surface2/accent stay light-blue → inconsistent).
+- `Components.swift:19` PillButton primary label uses `Color.white` on `palette.accent`.
+- This is Apple HIG (macOS) UI. Spacing/type tokens already follow 4/8/12/16/24/32/40 and 11/13/15/20/22.
+  Only colors change.
+
+## Measured contrast problems (WCAG, on surface)
+light: text3 3.26 ✗, accent 4.02 ✗, white-on-accent 4.02 ✗
+dark:  text3 3.32 ✗, white-on-accent 3.65 ✗
+sepia: text3 2.90 ✗, accent 3.57 ✗, text3-on-bg ✗
+Target: all text tokens ≥ 4.5:1 against the surface they sit on; accent text ≥ 4.5:1; primary button
+label vs its accent fill ≥ 4.5:1; accent text on accentSoft (chip on-state) ≥ 4.5:1; highlight
+(accent on accent@0.18 over surface) ≥ 4.5:1.
+
+## Replace the palettes with these exact tokens (already contrast-checked)
+
+### light
+- bg 0xF2F2F7, surface 0xFFFFFF, surface2 0xFAFAFC (unchanged)
+- text 0x1D1D1F (unchanged)
+- text2 0x5F5F64   (was 0x6E6E73)
+- text3 0x737378   (was 0x8E8E93)
+- accent 0x005CC4  (was 0x007AFF)
+- accentSoft = accent.opacity(0.10)
+- onAccent 0xFFFFFF
+- hairline black 0.08, rowHover black 0.035 (unchanged)
+
+### dark
+- bg 0x141416, surface 0x1D1D1F, surface2 0x232326 (unchanged)
+- text 0xF5F5F7, text2 0xA1A1A6 (unchanged)
+- text3 0x8E8E93  (was 0x6E6E73)
+- accent 0x4DA3FF  (was 0x0A84FF)
+- accentSoft = accent.opacity(0.14)
+- onAccent 0x05121F
+- hairline white 0.10, rowHover white 0.05 (unchanged)
+
+### sepia (make it a COMPLETE palette; add `static let sepia` and have `DS.palette` return it when paper == "sepia")
+- bg 0xEFE8D8
+- surface 0xF8F2E5
+- surface2 0xF3ECDB
+- text 0x2B2118
+- text2 0x5F4E38
+- text3 0x776349
+- accent 0x2F5E8C
+- accentSoft = accent.opacity(0.12)
+- onAccent 0xFFFFFF
+- hairline = 0x2B2118 @ 0.12
+- rowHover = 0x2B2118 @ 0.05
+
+## Code changes
+1. `DSPalette`: add stored property `onAccent: Color` (no default; update all three static palettes).
+2. `DS.palette(scheme:paper:)`: if `paper == "sepia"` → return `.sepia`; else if `scheme == .dark || paper == "dark"`
+   → `.dark`; else `.light`. (Remove the old partial override block.)
+3. `Components.swift` PillButton: `.foregroundStyle(primary ? palette.onAccent : palette.text)`.
+4. Keep everything else (colors elsewhere come from the palette).
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "design: HIG color tokens with WCAG AA contrast (light/dark/sepia)"`.
+Report: diff stat, build tail, commit hash, deviations.
