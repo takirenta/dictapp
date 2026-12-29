@@ -341,14 +341,14 @@ final class PaletteController {
             )
             panel.setFrameOrigin(origin)
         }
-        // Activate the app so keyboard events reach the panel, then make the
-        // floating panel key (it stays above the main window).
-        NSApp.activate(ignoringOtherApps: true)
+        // Do NOT activate the app: a non-activating panel becomes key on its own
+        // (same pattern as dmenu-mac's SearchWindow), so the frontmost app keeps
+        // focus and the main dictionary window never steals it.
         panel.makeKeyAndOrderFront(nil)
         panel.makeKey()
+        PaletteFieldHolder.shared.focus()
         DispatchQueue.main.async { [weak panel] in
             panel?.makeKey()
-            panel?.orderFrontRegardless()
             PaletteFieldHolder.shared.focus()
         }
     }
@@ -430,6 +430,7 @@ final class PaletteFieldHolder {
 
     func focus() {
         guard let field, let window = field.window else { return }
+        if !window.isKeyWindow { window.makeKey() }
         window.makeFirstResponder(field)
         if let editor = field.currentEditor() {
             editor.selectedRange = NSRange(location: editor.string.count, length: 0)
@@ -660,3 +661,5 @@ private struct PaletteView: View {
     }
 
 }
+
+

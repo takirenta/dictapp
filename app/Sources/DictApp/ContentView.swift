@@ -1282,6 +1282,10 @@ struct ContentView: View {
 
     private func handleOpenURL(_ url: URL) {
         guard url.scheme?.lowercased() == "dictapp" else { return }
+        if url.host?.lowercased() == "palette" {
+            PaletteController.shared.show()
+            return
+        }
         if let host = url.host, !host.isEmpty, host.lowercased() != "search" { return }
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let value = components.queryItems?.first(where: { $0.name == "q" })?.value else { return }
