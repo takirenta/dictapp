@@ -87,6 +87,21 @@ enum UserDict {
         return out
     }
 
+    /// Append one entry to `mine.usrdict` (creating it with a default title if needed).
+    static func append(heading: String, body: String) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(atPath: folderPath, withIntermediateDirectories: true)
+        let file = (folderPath as NSString).appendingPathComponent("mine.usrdict")
+        var text = (try? String(contentsOfFile: file, encoding: .utf8)) ?? "# title: マイ辞書\n"
+        if !text.hasSuffix("\n") { text += "\n" }
+        text += "\n## \(heading)\n\(body)\n"
+        try text.write(toFile: file, atomically: true, encoding: .utf8)
+    }
+
+    static var minePath: String {
+        (folderPath as NSString).appendingPathComponent("mine.usrdict")
+    }
+
     nonisolated static func matches(heading: String, query: String, method: Int32) -> Bool {
         let normalized = NoteWriter.normalizedHeading(heading)
         switch method {

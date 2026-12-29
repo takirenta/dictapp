@@ -109,6 +109,8 @@ struct ContentView: View {
     @State private var showDictPicker = false
     @FocusState private var queryFocused: Bool
     @State private var dictHovering = false
+    @State private var newWordSheet = false
+    @State private var newWordBody = ""
     @State private var toastMessage: String?
     @State private var toastSerial = 0
 
@@ -327,20 +329,67 @@ struct ContentView: View {
     private func addToUserDict(_ hit: Hit) {
         let heading = NoteWriter.displayHeading(hit.heading)
         let body = NoteWriter.plainBody(for: hit)
-        let fm = FileManager.default
         do {
-            let folder = UserDict.folderPath
-            try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
-            let file = (folder as NSString).appendingPathComponent("mine.usrdict")
-            var text = (try? String(contentsOfFile: file, encoding: .utf8)) ?? "# title: マイ辞書\n"
-            if !text.hasSuffix("\n") { text += "\n" }
-            text += "\n## \(heading)\n\(body)\n"
-            try text.write(toFile: file, atomically: true, encoding: .utf8)
+            try UserDict.append(heading: heading, body: body)
             model.scan()
             showToast("「\(heading)」をユーザー辞書に追加しました")
         } catch {
             showToast("ユーザー辞書に追加できません: \(error.localizedDescription)")
         }
+    }
+
+    /// Register a brand-new word (from the no-hit panel) into the user dictionary.
+    private func addNewUserWord(heading: String, body: String) {
+        do {
+            try UserDict.append(heading: heading, body: body)
+            model.scan()
+            model.setQueryAndSearch(heading)
+            showToast("「\(heading)」をユーザー辞書に登録しました")
+        } catch {
+            showToast("ユーザー辞書に登録できません: \(error.localizedDescription)")
+        }
+    }
+
+    private func newWordSheet(_ p: DSPalette) -> some View {
+        let heading = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: DS.sp12) {
+            Text("ユーザー辞書に新規登録")
+                .font(.system(size: DS.read, weight: .semibold))
+                .foregroundStyle(p.text)
+            HStack(spacing: DS.sp4) {
+                Text("見出し")
+                    .font(.system(size: DS.caption))
+                    .foregroundStyle(p.text3)
+                Text(heading)
+                    .font(.system(size: DS.body, weight: .semibold))
+                    .foregroundStyle(p.text)
+                    .lineLimit(1)
+            }
+            Text("語釈（複数行可）")
+                .font(.system(size: DS.caption))
+                .foregroundStyle(p.text3)
+            TextEditor(text: $newWordBody)
+                .font(.system(size: DS.body))
+                .foregroundStyle(p.text)
+                .scrollContentBackground(.hidden)
+                .padding(DS.sp8)
+                .frame(width: 380, height: 160)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(p.surface))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(p.hairline, lineWidth: 1))
+            HStack(spacing: DS.sp8) {
+                Spacer()
+                Button("キャンセル") { newWordSheet = false }
+                    .keyboardShortcut(.cancelAction)
+                Button("登録") {
+                    addNewUserWord(heading: heading, body: newWordBody)
+                    newWordSheet = false
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(newWordBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(DS.sp16)
+        .background(p.bg)
     }
 
     private func plainBody(for hit: Hit) -> String {
@@ -1154,6 +1203,14 @@ struct ContentView: View {
             }
             .padding(.top, DS.sp4)
 
+            if !trimmed.isEmpty {
+                PillButton(title: "この語をユーザー辞書に新規登録", primary: false, palette: p) {
+                    newWordBody = ""
+                    newWordSheet = true
+                }
+                .accessibilityHint("見つからなかった語を自分の辞書に登録します")
+            }
+
             if !suggestions.isEmpty {
                 VStack(spacing: DS.sp8) {
                     Text("もしかして:")
@@ -1297,6 +1354,9 @@ struct ContentView: View {
         }
         .onOpenURL { url in
             handleOpenURL(url)
+        }
+        .sheet(isPresented: $newWordSheet) {
+            newWordSheet(palette)
         }
     }
 
