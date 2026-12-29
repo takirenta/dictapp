@@ -1,0 +1,42 @@
+# Task: full-text search across ALL dictionaries (全文 × 全辞書)
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/DictModel.swift` and
+`app/Sources/DictApp/ContentView.swift`. Do NOT touch other files.
+
+## Context
+- All 154 EPWING dicts now have an FTS5 index (`DictModel.fullTextIndexURL(for:)` → existing file check).
+- `DictModel.search()`: when `fullText` is true it currently searches ONLY the selected dict
+  (`searchFullText(dbPath:query:limit:title:)` → `Hit(heading:, segments:[.text(body)], dictTitle: title)`),
+  runs the query in a detached task and bounces back with a generation counter.
+- `ContentView.swift:478`: `chipToggle("全辞書", isOn: $model.searchAll, disabled: model.fullText, palette: p)`
+  — the 全辞書 toggle is disabled while 全文 is on.
+- `DictModel.searchAllBooks(dicts:query:method:)` is the existing all-EPWING/MDict heading search (limit 30/book, 300 total).
+
+## Requirements
+
+### 1. DictModel
+- In `search()` fullText branch:
+  - if `!searchAll` → keep the current single-dict full-text path (unchanged).
+  - if `searchAll` → new path `searchAllFullText(query: q)`:
+    - candidates = `dicts.filter { !$0.isMDict && FileManager.default.fileExists(atPath: fullTextIndexURL(for: $0.path).path) }`
+    - if candidates.isEmpty → hits = [], status = "全文索引がありません（設定 → 検索 から作成）", return.
+    - Run off the main thread (Task.detached with a generation counter like the existing full-text path),
+      looping candidates: `searchFullText(dbPath:query:limit:8,title: d.title)`, stop when total hits >= 300.
+    - Back on main: `setHits(all)`, status = `"\(n) 件 / \(booksWithHits) 冊 / \(sec) 秒（全文）"`,
+      `SearchHistoryStore.shared.setCount(n, for: q)`.
+    - Reuse the existing generation/`searchGeneration` mechanism so stale results are discarded.
+- MDict dicts are excluded (no full-text index).
+
+### 2. ContentView
+- Allow 全文 with 全辞書: remove the `disabled: model.fullText` on the 全辞書 chip.
+- Check the greyed-out hint/label logic near line 483 (`if model.fullText { ... }`) and make sure it no longer
+  claims 全辞書 isn't possible with 全文 (show something like `全文: 選択辞書のみ`? → change copy only if it
+  currently says 全辞書 is unavailable; prefer no extra copy).
+- When `model.fullText && model.searchAll`, the status string above already explains （全文）.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: full-text search across all dictionaries"`.
+Report: diff stat, build tail, commit hash, deviations.
