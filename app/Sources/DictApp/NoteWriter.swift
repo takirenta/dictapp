@@ -184,6 +184,26 @@ enum NoteWriter {
         return s
     }
 
+    /// Normalise a cross-reference target: strip bracket wrappers and arrow/decoration
+    /// markers (e.g. 大辞林 和英 subbook's 「→英和」 must resolve to 「英和」, not 「→英和」).
+    static func refTerm(_ raw: String) -> String {
+        let pieces = raw.components(separatedBy: CharacterSet(charactersIn: "／/・,"))
+        let decorations = Set<Character>(["→", "←", "↑", "↓", "⇒", "⇐", "⇔", "➡", "⇨", "▸", "▶", "►", "▷", "◀", "◁",
+                                          "・", "･", "…", "‥", "-", "‐", "—", "–", " ", "　", "\t"])
+        for piece in pieces {
+            var term = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let a = term.range(of: "【"),
+               let b = term.range(of: "】", range: a.upperBound..<term.endIndex) {
+                term = String(term[a.upperBound..<b.lowerBound])
+            }
+            term = term.trimmingCharacters(in: .whitespacesAndNewlines)
+            while let f = term.first, decorations.contains(f) { term.removeFirst() }
+            while let l = term.last, decorations.contains(l) { term.removeLast() }
+            if !term.isEmpty { return term }
+        }
+        return ""
+    }
+
     static func reading(for hit: Hit) -> String {
         guard let idx = hit.heading.firstIndex(of: "【") else { return "" }
         return String(hit.heading[..<idx]).trimmingCharacters(in: .whitespacesAndNewlines)

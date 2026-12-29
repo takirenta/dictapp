@@ -145,6 +145,14 @@ final class DictAppTests: XCTestCase {
         XCTAssertTrue(rules.contains { ($0["match"] ?? "").contains("小学館「中日") })
     }
 
+    func testRefTermStripsArrowDecorations() {
+        // 大辞林 和英 subbook writes 「→英和」 in the body; clicking the chip must search 「英和」.
+        XCTAssertEqual(NoteWriter.refTerm("→英和"), "英和")
+        XCTAssertEqual(NoteWriter.refTerm("→みん‐しゅ【民主】"), "民主")
+        XCTAssertEqual(NoteWriter.refTerm(" ⇒ 広辞苑 "), "広辞苑")
+        XCTAssertEqual(NoteWriter.refTerm("Ａ／Ｂ"), "Ａ")
+    }
+
     func testKanaPrefixIsPartOfTheWord() {
         // Regression: 「お」 must not be treated as a glued reading prefix (お土産 → 土産 was wrong).
         XCTAssertEqual(NoteWriter.normalizedHeading("お土産"), "お土産")

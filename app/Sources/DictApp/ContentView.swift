@@ -4,18 +4,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 private func refTerm(_ raw: String) -> String {
-    let pieces = raw.components(separatedBy: CharacterSet(charactersIn: "／/・,"))
-    for piece in pieces {
-        let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
-        var term = trimmed
-        if let a = trimmed.range(of: "【"),
-           let b = trimmed.range(of: "】", range: a.upperBound..<trimmed.endIndex) {
-            term = String(trimmed[a.upperBound..<b.lowerBound])
-        }
-        term = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !term.isEmpty { return term }
-    }
-    return ""
+    NoteWriter.refTerm(raw)
 }
 
 private func renderedText(
