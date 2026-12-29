@@ -193,12 +193,77 @@ enum GaijiMaps {
     ]
 
     /// Narrow-font (narrow = phonetic / symbol) mapping for a dictionary title, if any.
-    static func narrow(forTitle title: String) -> [Int: String]? {
+    // MARK: - Bundled tables (EBMac-style per-dictionary maps, narrow+wide)
+
+    private struct TableJSON: Decodable {
+        let h: [String: String]
+        let z: [String: String]
+    }
+    private struct RuleJSON: Decodable {
+        let match: String
+        let table: String
+    }
+    private struct BundleJSON: Decodable {
+        let dicts: [RuleJSON]
+        let tables: [String: TableJSON]
+        let generic: TableJSON
+    }
+    private struct Loaded {
+        let rules: [RuleJSON]
+        let tables: [String: (narrow: [Int: String], wide: [Int: String])]
+        let generic: (narrow: [Int: String], wide: [Int: String])
+    }
+
+    private static func intKeys(_ d: [String: String]) -> [Int: String] {
+        var out: [Int: String] = [:]
+        out.reserveCapacity(d.count)
+        for (k, v) in d { if let c = Int(k) { out[c] = v } }
+        return out
+    }
+
+    private static let bundled: Loaded? = {
+        guard let url = Bundle.main.url(forResource: "GaijiTables", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let b = try? JSONDecoder().decode(BundleJSON.self, from: data) else { return nil }
+        var tables: [String: (narrow: [Int: String], wide: [Int: String])] = [:]
+        for (name, t) in b.tables {
+            tables[name] = (intKeys(t.h), intKeys(t.z))
+        }
+        return Loaded(rules: b.dicts, tables: tables,
+                      generic: (intKeys(b.generic.h), intKeys(b.generic.z)))
+    }()
+
+    private static func bundledTable(forTitle title: String) -> (narrow: [Int: String], wide: [Int: String])? {
+        guard let b = bundled else { return nil }
+        for rule in b.rules where title.contains(rule.match) {
+            if let t = b.tables[rule.table] { return t }
+        }
+        return b.generic
+    }
+
+    private static func curated(forTitle title: String) -> [Int: String]? {
         if title.contains("ジーニアス英和〈第３版〉") { return genius3 }
         if title.contains("新英和（第７版）") { return kenkyusha7 }
         if title.contains("新英和大辞典") && (title.contains("第６版") || title.contains("第6版")) { return kenkyusha6 }
         if title.contains("リーダーズ英和辞典") && (title.contains("第３版") || title.contains("第3版")) { return readers3 }
         if title.contains("リーダーズ＋プラス") { return readersplus }
         return nil
+    }
+
+    static func narrow(forTitle title: String) -> [Int: String]? {
+        var map: [Int: String] = [:]
+        if let t = bundledTable(forTitle: title), !t.narrow.isEmpty {
+            map = t.narrow
+        } else if let b = bundled, !b.generic.narrow.isEmpty {
+            map = b.generic.narrow       // dictionary without its own table → shared academic glyphs
+        }
+        for (k, v) in curated(forTitle: title) ?? [:] where map[k] == nil { map[k] = v }
+        return map.isEmpty ? nil : map
+    }
+
+    static func wide(forTitle title: String) -> [Int: String]? {
+        guard let b = bundled else { return nil }
+        if let t = bundledTable(forTitle: title), !t.wide.isEmpty { return t.wide }
+        return b.generic.wide.isEmpty ? nil : b.generic.wide
     }
 }

@@ -126,6 +126,21 @@ final class DictAppTests: XCTestCase {
         XCTAssertEqual(byTitle, byTitle.sorted())
     }
 
+    func testGaijiTablesJSONCoversEncyclopediaMacron() throws {
+        // Bundled EBMac-derived gaiji tables must map the 世界大百科 E1 code to ē (dēmokratia).
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/GaijiTables.json")
+        let data = try Data(contentsOf: url)
+        let obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let tables = obj["tables"] as! [String: Any]
+        let ebst = tables["EBSTUDIO"] as! [String: Any]
+        let h = ebst["h"] as! [String: String]
+        XCTAssertEqual(h["41526"], "\u{0113}")
+        let rules = obj["dicts"] as! [[String: String]]
+        XCTAssertTrue(rules.contains { ($0["match"] ?? "").contains("世界大百科") })
+    }
+
     func testKanaPrefixIsPartOfTheWord() {
         // Regression: 「お」 must not be treated as a glued reading prefix (お土産 → 土産 was wrong).
         XCTAssertEqual(NoteWriter.normalizedHeading("お土産"), "お土産")

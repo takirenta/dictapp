@@ -655,7 +655,7 @@ final class DictModel: ObservableObject {
                 let raw = Self.stripLeadingHeading(String(cString: tb), heading: heading)
                 let body = Self.expandStubBody(raw, heading: heading, bookPath: path)
                 out.append(Hit(heading: heading,
-                               segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: title), cacheKey: title),
+                               segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: title), wideGaiji: GaijiMaps.wide(forTitle: title), cacheKey: title),
                                dictTitle: title,
                                fromBody: m == 4))
             }
@@ -1117,7 +1117,7 @@ final class DictModel: ObservableObject {
                             let rawBody = Self.stripLeadingHeading(String(cString: tb), heading: heading)
                             let body = Self.expandStubBody(rawBody, heading: heading, bookPath: d.path)
                             out.append(Hit(heading: heading,
-                                           segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: dictTitle), cacheKey: dictTitle),
+                                           segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: dictTitle), wideGaiji: GaijiMaps.wide(forTitle: dictTitle), cacheKey: dictTitle),
                                            dictTitle: dictTitle,
                                            fromBody: m == 4))
                             added += 1
@@ -1264,7 +1264,7 @@ final class DictModel: ObservableObject {
 
     /// Split libeb text into plain text, references, and gaiji images.
     /// Markers: [[G:<wide>:<code>]] and [[R:...]]. Single pass over the text.
-    nonisolated static func segments(from text: String, book: UnsafeMutableRawPointer, gaiji: [Int: String]? = nil, cacheKey: String = "") -> [Segment] {
+    nonisolated static func segments(from text: String, book: UnsafeMutableRawPointer, gaiji: [Int: String]? = nil, wideGaiji: [Int: String]? = nil, cacheKey: String = "") -> [Segment] {
         var out: [Segment] = []
         var i = text.startIndex
         var runStart = i
@@ -1285,6 +1285,8 @@ final class DictModel: ObservableObject {
                         let parts = payload.split(separator: ":")
                         if parts.count == 2, let wide = Int32(parts[0]), let code = Int32(parts[1]) {
                             if wide == 0, let gaiji, let mapped = gaiji[Int(code)] {
+                                out.append(.text(mapped))
+                            } else if wide == 1, let wideGaiji, let mapped = wideGaiji[Int(code)] {
                                 out.append(.text(mapped))
                             } else {
                                 let key = "\(cacheKey)|\(wide)|\(code)"
