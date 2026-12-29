@@ -106,6 +106,10 @@ final class DictModel: ObservableObject {
         CandidateSort(rawValue: UserDefaults.standard.string(forKey: "candidateSort") ?? "") ?? .standard
     }
 
+    /// EPWING search methods exposed to the UI. 3 = cross (heading contains),
+    /// 4 = keyword (EPWING 条件検索), 5 = auto = union of 0,1,3,4 (EBMac の自動検索相当).
+    nonisolated static let autoMethods: [Int32] = [0, 1, 3, 4]
+
     // MARK: - Query variants (表記ゆれ吸収)
 
     /// Alternative spellings of a query, tried only when the exact query returns nothing:
@@ -617,16 +621,20 @@ final class DictModel: ObservableObject {
         guard let h = book_open(path) else { setHits([]); status = "開けません: \(path)"; SearchHistoryStore.shared.setCount(0, for: q); return }
         defer { book_close(h) }
         guard book_select(h, Int32(subbookIndex)) == 0 else { setHits([]); SearchHistoryStore.shared.setCount(0, for: q); return }
-        var n = book_search(h, Int32(method), q, 30)
-        if n <= 0 {
-            for v in Self.queryVariants(q).dropFirst() {
-                n = book_search(h, Int32(method), v, 30)
-                if n > 0 { break }
-            }
-        }
+        let methods: [Int32] = method == 5 ? Self.autoMethods : [Int32(method)]
         var out: [Hit] = []
-        if n > 0 {
+        var seenHeadings = Set<String>()
+        searchLoop: for m in methods {
+            var n = book_search(h, m, q, 30)
+            if n <= 0 {
+                for v in Self.queryVariants(q).dropFirst() {
+                    n = book_search(h, m, v, 30)
+                    if n > 0 { break }
+                }
+            }
+            guard n > 0 else { continue }
             for i in 0..<Int(n) {
+                if out.count >= 30 { break searchLoop }
                 var hb = [CChar](repeating: 0, count: 2048)
                 hb.withUnsafeMutableBufferPointer { p in
                     _ = book_hit_heading(h, Int32(i), p.baseAddress, Int32(p.count))
@@ -636,6 +644,7 @@ final class DictModel: ObservableObject {
                     _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
                 }
                 let heading = Self.stripGaijiMarkers(String(cString: hb))
+                if method == 5 && !seenHeadings.insert(heading).inserted { continue }
                 let raw = Self.stripLeadingHeading(String(cString: tb), heading: heading)
                 let body = Self.expandStubBody(raw, heading: heading, bookPath: path)
                 out.append(Hit(heading: heading,
@@ -1050,8 +1059,8 @@ final class DictModel: ObservableObject {
     }
 
     nonisolated private static func searchAllBooksPass(dicts: [DictInfo], query q: String, method: Int32) -> AllSearchResult {
-        let maxTotal = 300
-        let perBook = 30
+        let maxTotal = 600
+        let perBook = 60
         var out: [Hit] = []
         var booksWithHits = 0
         for d in dicts {
@@ -1086,8 +1095,8 @@ final class DictModel: ObservableObject {
                     guard book_select(h, Int32(sb)) == 0 else { continue }
                     let limit = min(perBook - added, maxTotal - out.count)
                     guard limit > 0 else { break }
-                    let n = book_search(h, method, q, Int32(limit))
-                    guard n > 0 else { continue }
+                    let methods: [Int32] = method == 5 ? Self.autoMethods : [method]
+                    var seenHeads = Set<String>()
                     let dictTitle: String
                     if sb == 0 {
                         dictTitle = d.title
@@ -1099,23 +1108,28 @@ final class DictModel: ObservableObject {
                         let sbTitle = rc == 0 ? String(cString: sbBuf) : ""
                         dictTitle = sbTitle.isEmpty ? "\(d.title)（サブブック\(sb + 1)）" : "\(d.title)（\(sbTitle)）"
                     }
-                    for i in 0..<Int(n) {
-                        if out.count >= maxTotal || added >= perBook { break }
-                        var hb = [CChar](repeating: 0, count: 2048)
-                        hb.withUnsafeMutableBufferPointer { p in
-                            _ = book_hit_heading(h, Int32(i), p.baseAddress, Int32(p.count))
+                    hitsLoop: for m in methods {
+                        let n = book_search(h, m, q, Int32(limit))
+                        guard n > 0 else { continue }
+                        for i in 0..<Int(n) {
+                            if out.count >= maxTotal || added >= perBook { break hitsLoop }
+                            var hb = [CChar](repeating: 0, count: 2048)
+                            hb.withUnsafeMutableBufferPointer { p in
+                                _ = book_hit_heading(h, Int32(i), p.baseAddress, Int32(p.count))
+                            }
+                            var tb = [CChar](repeating: 0, count: 65536)
+                            tb.withUnsafeMutableBufferPointer { p in
+                                _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
+                            }
+                            let heading = Self.stripGaijiMarkers(String(cString: hb))
+                            if method == 5 && !seenHeads.insert(heading).inserted { continue }
+                            let rawBody = Self.stripLeadingHeading(String(cString: tb), heading: heading)
+                            let body = Self.expandStubBody(rawBody, heading: heading, bookPath: d.path)
+                            out.append(Hit(heading: heading,
+                                           segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: dictTitle)),
+                                           dictTitle: dictTitle))
+                            added += 1
                         }
-                        var tb = [CChar](repeating: 0, count: 65536)
-                        tb.withUnsafeMutableBufferPointer { p in
-                            _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
-                        }
-                        let heading = Self.stripGaijiMarkers(String(cString: hb))
-                        let rawBody = Self.stripLeadingHeading(String(cString: tb), heading: heading)
-                        let body = Self.expandStubBody(rawBody, heading: heading, bookPath: d.path)
-                        out.append(Hit(heading: heading,
-                                       segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: dictTitle)),
-                                       dictTitle: dictTitle))
-                        added += 1
                     }
                 }
             }

@@ -138,10 +138,13 @@ int book_search(void *vh, int method, const char *utf8_word, int max) {
     convert("UTF-8", "EUC-JP", utf8_word, strlen(utf8_word), word, sizeof(word));
     if (word[0] == 0) return -2;
     EB_Error_Code e;
+    const char *kw[2] = { word, NULL };
     switch (method) {
         case 0: e = eb_search_word(&h->book, word); break;
         case 1: e = eb_search_endword(&h->book, word); break;
         case 2: e = eb_search_exactword(&h->book, word); break;
+        case 3: e = eb_search_cross(&h->book, kw); break;     /* クロスワード検索 */
+        case 4: e = eb_search_keyword(&h->book, kw); break;   /* 条件検索（本文キーワード） */
         default: return -3;
     }
     if (e != EB_SUCCESS) return -4;

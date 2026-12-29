@@ -624,10 +624,13 @@ struct ContentView: View {
                 Text("前方一致").tag(0)
                 Text("後方一致").tag(1)
                 Text("完全一致").tag(2)
+                Text("クロス（見出し途中）").tag(3)
+                Text("条件（本文キーワード）").tag(4)
+                Text("自動（すべて統合）").tag(5)
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             .labelsHidden()
-            .frame(width: 190)
+            .frame(width: 160)
             chipToggle("全辞書", isOn: $model.searchAll, palette: p)
                 .fixedSize(horizontal: true, vertical: false)
             chipToggle("全文", isOn: $model.fullText, palette: p)
@@ -1419,6 +1422,10 @@ struct ContentView: View {
               let value = components.queryItems?.first(where: { $0.name == "q" })?.value else { return }
         let q = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
+        if let m = components.queryItems?.first(where: { $0.name == "method" })?.value,
+           let mi = Int(m), (0...5).contains(mi) {
+            model.method = mi
+        }
         model.setQueryAndSearch(q)
         NSApp.activate(ignoringOtherApps: true)
         if let window = NSApp.mainWindow

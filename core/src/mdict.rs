@@ -516,6 +516,42 @@ pub fn search_in<R: Read, I: Lookup>(
                 results.push((query.to_string(), cap_chars(html_to_text(&article), 1200)));
             }
         }
+        3 => {
+            // cross-word: heading contains the query anywhere
+            let reader = dictionary.reader();
+            let needle = query.to_lowercase();
+            for (id, entry) in reader.entries().iter().enumerate() {
+                if results.len() >= max_results {
+                    break;
+                }
+                if entry.headword.to_lowercase().contains(&needle) {
+                    let body = reader
+                        .text(id)
+                        .map(|raw| html_to_text(&raw))
+                        .unwrap_or_default();
+                    results.push((entry.headword.clone(), cap_chars(body, 1200)));
+                }
+            }
+        }
+        5 => {
+            // auto: union of prefix / suffix / contains / exact, deduplicated by heading
+            let mut seen = std::collections::HashSet::new();
+            for m in [0, 1, 3, 2] {
+                if results.len() >= max_results {
+                    break;
+                }
+                if let Ok(rs) = search_in(dictionary, query, m, limit) {
+                    for (h, b) in rs {
+                        if seen.insert(h.clone()) {
+                            results.push((h, b));
+                        }
+                        if results.len() >= max_results {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         _ => return Err(format!("unsupported search method: {method}")),
     }
     Ok(results)
