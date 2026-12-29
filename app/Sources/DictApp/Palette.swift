@@ -104,6 +104,7 @@ final class PaletteModel: ObservableObject {
     @Published var selectedCandidate = 0
     @Published var selectedDict = 0
     @Published var searching = false
+    @Published var focusTick = 0
 
     private static var cachedDicts: [DictInfo]?
     private var debounceTask: Task<Void, Never>?
@@ -318,6 +319,7 @@ final class PaletteController {
         let panel = panel ?? makePanel()
         self.panel = panel
         PaletteModel.shared.reset()
+        PaletteModel.shared.focusTick &+= 1
         if SelectionReader.isTrusted,
            let front = NSWorkspace.shared.frontmostApplication {
             let mainBundleID = Bundle.main.bundleIdentifier
@@ -340,7 +342,7 @@ final class PaletteController {
             panel.setFrameOrigin(origin)
         }
         panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKey()
     }
 
     func hide() {
@@ -396,6 +398,11 @@ private struct PaletteView: View {
         }
         .frame(width: 560, height: 420)
         .background(p.bg)
+        .onReceive(model.$focusTick.dropFirst()) { _ in
+            DispatchQueue.main.async {
+                queryFocused = true
+            }
+        }
         .onAppear {
             DispatchQueue.main.async {
                 queryFocused = true
