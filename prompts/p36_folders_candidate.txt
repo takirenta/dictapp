@@ -1,0 +1,74 @@
+# Task: dictionary-folder management UI (add/remove roots, EPWING + MDict) and candidate display name fix
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/DictModel.swift`,
+`app/Sources/DictApp/SettingsView.swift`, `app/Sources/DictApp/Components.swift`,
+`app/Sources/DictApp/ContentView.swift`, `app/Sources/DictApp/Models.swift`.
+Do NOT touch core/, scripts/, README.
+
+## Context
+- `DictModel` ( @MainActor ): `@Published var folder = NSHomeDirectory() + "/Dictionaries/epwing"`;
+  `scan()` calls `scan_books_c(folder, …)` + hardcoded `NSHomeDirectory() + "/Dictionaries/mdict_extracted"` via `mdict_scan_c`.
+  `pickFolder()` uses NSOpenPanel and overwrites `folder`, then `scan()`.
+- `SettingsView` (Form with Sections: 表示 / コピー / ノート / 検索 / 検索履歴) has `chooseFolder(startingAt:)` helper
+  (NSOpenPanel for directories) and `@ObservedObject private var model = DictModel.shared`.
+- `DictionaryPickerView` (Components.swift) ends with `DictPickerFooter(palette:action:)` → "フォルダを追加" →
+  ContentView passes `onAddFolder: { showDictPicker = false; model.pickFolder() }`.
+- `Candidate` struct in Models.swift: `{ let heading: String; let hits: [Hit] }`; `heading` is the grouping key
+  (`NoteWriter.normalizedHeading`). `CandidateRowView` renders `candidate.heading`. For dictionaries whose heading is
+  kanji-first (`石母田正【いしもだしょう】`) the key is the kana reading → the list shows 「いしもだしょう」.
+  `NoteWriter.displayHeading(_:)` already picks the kanji form for such headings.
+
+## Requirements
+
+### A. Multiple dictionary roots, persisted (DictModel.swift)
+- Replace the single `folder` with two persisted lists:
+  ```swift
+  @Published var folders: [String] = []
+  @Published var mdictFolders: [String] = []
+  ```
+  Load in `init()` (or lazily): UserDefaults keys `epwingFolders` / `mdictFolders` (arrays of String); when absent
+  default to `[NSHomeDirectory() + "/Dictionaries/epwing"]` and `[NSHomeDirectory() + "/Dictionaries/mdict_extracted"]`.
+  Save on every change.
+- `scan()`: loop `folders` → `scan_books_c`; loop `mdictFolders` → `mdict_scan_c` (skip paths that don't exist);
+  dedupe by `path`; keep the existing title sort + selected-dictionary fallback + `status` line.
+- New methods (use `chooseFolder(startingAt:)` from SettingsView.swift or an NSOpenPanel directly):
+  ```swift
+  func addEpwingFolder()      // append if not already in folders → save → scan()
+  func addMDictFolder()       // same for mdictFolders
+  func removeEpwingFolder(_ path: String)
+  func removeMDictFolder(_ path: String)
+  ```
+  Keep `func pickFolder()` as an alias of `addEpwingFolder()` so existing callers still compile.
+- `folder` property: remove it (update any remaining references; `ContentView` calls `model.pickFolder()` only).
+
+### B. Settings → 辞書 section (SettingsView.swift)
+Add a `Section("辞書")` (place it before 検索履歴):
+- For each path in `model.folders`: a row `Text(path)` (caption, lineLimit 1, truncationMode .middle) + `Spacer()` +
+  `Button("削除") { model.removeEpwingFolder(path) }` (borderless, small).
+- `Button("EPWING フォルダを追加…") { model.addEpwingFolder() }`
+- A divider, then the same for `model.mdictFolders` with `Button("MDict フォルダを追加…") { model.addMDictFolder() }`.
+- Footer line: `Text("\(model.dicts.count) 冊")` (caption, secondary) + `Button("再スキャン") { model.scan() }`.
+- Use SF Symbols `folder` / `plus` where natural; keep the Form look.
+
+### C. Dictionary picker popover (Components.swift + ContentView.swift)
+- Generalise `DictPickerFooter` to `DictPickerFooter(title: String, systemImage: String, palette: DSPalette, action: () -> Void)`.
+- `DictionaryPickerView`: add `let onAddMDictFolder: () -> Void` and render two footers stacked:
+  `DictPickerFooter(title: "EPWING フォルダを追加…", systemImage: "folder.badge.plus", …)` (calls onAddFolder) and
+  `DictPickerFooter(title: "MDict フォルダを追加…", systemImage: "folder.badge.plus", …)` (calls onAddMDictFolder).
+  Height of the popover: 360 → 392 to fit.
+- ContentView call site: `onAddFolder: { showDictPicker = false; model.addEpwingFolder() }`,
+  `onAddMDictFolder: { showDictPicker = false; model.addMDictFolder() }`.
+
+### D. Candidate display name (Models.swift + Components.swift)
+- `struct Candidate`: add `var display: String { hits.first.map { NoteWriter.displayHeading($0.heading) } ?? heading }`.
+- `CandidateRowView`: render `highlighted(candidate.display, …)` and use `candidate.display` in the accessibility label
+  (`"\(candidate.display)、\(candidate.hits.count)冊"`). Keep `heading` as the id/key everywhere else
+  (selection comparisons in ContentView stay on `heading`).
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test    # still 10 passing
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "app: dictionary folder management (EPWING+MDict roots), candidate display name fix"`.
+Report: diff stat, build tail, test tail, commit hash, deviations.

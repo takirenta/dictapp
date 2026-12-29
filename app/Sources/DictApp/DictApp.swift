@@ -31,6 +31,7 @@ struct DictApp: App {
                     NSWorkspace.shared.open(URL(string: "https://github.com/takirenta/dictapp#readme")!)
                 }
             }
+            DictFolderCommands()
             ReadingModeCommands()
         }
 
@@ -76,6 +77,17 @@ struct ReadingModeCommands: Commands {
                 readingMode.toggle()
             }
             .keyboardShortcut("r", modifiers: [.command, .shift])
+        }
+    }
+}
+
+struct DictFolderCommands: Commands {
+    var body: some Commands {
+        CommandMenu("辞書") {
+            Button("EPWING フォルダを追加…") { DictModel.shared.addEpwingFolder() }
+            Button("MDict フォルダを追加…") { DictModel.shared.addMDictFolder() }
+            Divider()
+            Button("再スキャン") { DictModel.shared.scan() }
         }
     }
 }

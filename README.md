@@ -22,7 +22,7 @@ EPWING 辞書ビューアの新しい macOS アプリです。UI は SwiftUI、E
 
 ## 現状の機能
 
-- 辞書フォルダの走査: 起動時に既定の `~/Dictionaries/epwing` 配下を走査し、EPWING 辞書を一覧表示します。ツールバーの「フォルダを追加」から別のフォルダも選択できます。
+- 辞書フォルダの管理: 起動時に既定の `~/Dictionaries/epwing`（EPWING）と `~/Dictionaries/mdict_extracted`（MDict）を走査します。**設定 → 辞書**、メニュー「辞書」、または辞書ピッカーの「EPWING / MDict フォルダを追加…」から、複数のフォルダを追加・削除できます（`再スキャン` で再読込）。
 - 語のカード: 検索結果は見出しごとにまとまり、語釈の上に収録辞書のタブ（`N冊`）が並びます。タブを切り替えると同じ語を別の辞書で読み比べられます。
 - 検索: 前方一致／後方一致／完全一致。入力後 0.25 秒で自動検索します。既定は全辞書検索です。
 - キーボード: `↑↓` 候補、`←→` 辞書タブ、`⌘1`〜`⌘9` 辞書指定、`⌘C` / `⌘⇧C` コピー（引用形式）、`⌘D` お気に入り、`⌘⇧N` ノートに保存、`⌘⇧R` 読書モード、`⌘+` / `⌘-` / `⌘0` 文字サイズ。
@@ -92,7 +92,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release
 
 このコマンドはバンドル化されていない実行ファイル `app/.build/release/DictApp` を生成します。
 
-DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-1.5.1-beta.dmg` を生成します。
+DMG を作成するには次を実行します。内部で `scripts/build_app.sh` を実行した後、`build/DictApp-1.6.0-beta.dmg` を生成します。
 
 ```sh
 bash scripts/make_dmg.sh
