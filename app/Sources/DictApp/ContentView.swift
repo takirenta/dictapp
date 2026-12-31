@@ -1396,7 +1396,7 @@ struct ContentView: View {
             } else {
                 leftTab = .candidates
             }
-            if !isNavigating {
+            if !isNavigating && !model.isNavigating {
                 navStack.removeAll()
             }
             isNavigating = false

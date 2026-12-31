@@ -63,6 +63,9 @@ final class DictModel: ObservableObject {
     @Published var subbookTitles: [String] = []
     @Published var hits: [Hit] = []
     @Published var isSearching = false
+    /// True while `jumpToTerm` is retrying internal query variants, so the UI does
+    /// not treat those internal query changes as a new user navigation.
+    private(set) var isNavigating = false
     private var isScanning = false
     @Published var candidates: [Candidate] = []
     @Published var status = ""
@@ -107,6 +110,7 @@ final class DictModel: ObservableObject {
     private var searchTask: Task<Void, Never>?
     private var searchWork: Task<Void, Never>?
     private var jumpFallbackTask: Task<Void, Never>?
+    private var searchCompletionWaiter: (generation: Int, continuation: CheckedContinuation<Bool, Never>)?
     private var backlinkTask: Task<Void, Never>?
     private var backlinkGeneration = 0
     private var lastHits: [Hit] = []
@@ -164,6 +168,7 @@ final class DictModel: ObservableObject {
         hits = newHits
         isSearching = false
         rebuildCandidates()
+        finishSearchWaiter(generation: searchGeneration)
     }
 
     func rebuildCandidates() {
@@ -271,6 +276,7 @@ final class DictModel: ObservableObject {
     func scheduleSearch() {
         searchTask?.cancel()
         searchWork?.cancel()
+        cancelSearchWaiter()
         // Invalidate in-flight searches at input time (not after the debounce),
         // so a result arriving during the debounce window cannot publish.
         searchGeneration &+= 1
@@ -530,12 +536,42 @@ final class DictModel: ObservableObject {
         return out
     }
 
+    /// Suspend until the search for `generation` completes, or a newer search supersedes it.
+    private func awaitSearchCompletion(generation: Int) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            guard self.searchGeneration == generation else {
+                continuation.resume(returning: false)
+                return
+            }
+            cancelSearchWaiter()
+            self.searchCompletionWaiter = (generation, continuation)
+        }
+    }
+
+    private func finishSearchWaiter(generation: Int) {
+        guard let waiter = searchCompletionWaiter, waiter.generation == generation else { return }
+        searchCompletionWaiter = nil
+        waiter.continuation.resume(returning: true)
+    }
+
+    private func cancelSearchWaiter() {
+        guard let waiter = searchCompletionWaiter else { return }
+        searchCompletionWaiter = nil
+        waiter.continuation.resume(returning: false)
+    }
+
+    private func cancelJumpFallback() {
+        jumpFallbackTask?.cancel()
+        jumpFallbackTask = nil
+        cancelSearchWaiter()
+    }
+
     /// Jump to a related term: heading prefix search, never full-text.
     /// Some heading forms concatenate word + reading (e.g. 「○慎莫に負えぬしんまくにおえぬ」);
     /// when nothing is found, retry with trailing kana trimmed, watching `query` so that
     /// any user input aborts the fallback.
     func jumpToTerm(_ term: String) {
-        jumpFallbackTask?.cancel()
+        cancelJumpFallback()
         searchTask?.cancel()
         method = 0
         fullText = false
@@ -544,20 +580,37 @@ final class DictModel: ObservableObject {
         searchNow()
         let variants = Self.kanaTrimVariants(term)
         guard !variants.isEmpty else { return }
+        let firstGeneration = searchGeneration
         jumpFallbackTask = Task { @MainActor [weak self] in
+            guard let self else { return }
             var expected = term
-            try? await Task.sleep(nanoseconds: 700_000_000)
-            guard let self, !Task.isCancelled, self.query == expected, self.hits.isEmpty else { return }
+            if self.isSearching {
+                guard await self.awaitSearchCompletion(generation: firstGeneration) else { return }
+            }
+            guard !Task.isCancelled, self.query == expected, self.hits.isEmpty else { return }
+            self.isNavigating = true
+            defer { self.isNavigating = false }
             for v in variants {
                 guard !Task.isCancelled, self.query == expected, self.hits.isEmpty else { return }
                 expected = v
                 self.query = v
+                self.searchTask?.cancel()
                 self.searchNow()
-                try? await Task.sleep(nanoseconds: 350_000_000)
+                let generation = self.searchGeneration
+                if self.isSearching {
+                    guard await self.awaitSearchCompletion(generation: generation) else { return }
+                }
+                guard !Task.isCancelled, self.query == expected else { return }
+                if !self.hits.isEmpty { return }
             }
             guard !Task.isCancelled, self.query == expected, self.hits.isEmpty else { return }
             self.query = term
+            self.searchTask?.cancel()
             self.searchNow()
+            let restoreGeneration = self.searchGeneration
+            if self.isSearching {
+                _ = await self.awaitSearchCompletion(generation: restoreGeneration)
+            }
         }
     }
 
@@ -565,6 +618,7 @@ final class DictModel: ObservableObject {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         searchWork?.cancel()
         searchWork = nil
+        cancelSearchWaiter()
         searchGeneration &+= 1
         let gen = searchGeneration
         guard !q.isEmpty else { setHits([]); status = ""; return }
