@@ -328,20 +328,16 @@ fn cap_chars(s: String, max_chars: usize) -> String {
     }
 }
 
-// `Mdx` defaults to `Mdx<Reader<Mmap>, Index>`.
-static CACHE: OnceLock<Mutex<HashMap<String, Arc<Mdx>>>> = OnceLock::new();
 static PARSED_CACHE: OnceLock<Mutex<HashMap<String, Arc<MdxDictionary>>>> = OnceLock::new();
 
-/// An opened MDX dictionary, either memory-mapped or parsed into owned bytes.
+/// An opened MDX dictionary parsed into owned bytes.
 pub enum OpenedDictionary {
-    Mapped(Arc<Mdx>),
     Parsed(Arc<MdxDictionary>),
 }
 
 impl OpenedDictionary {
     pub fn entries_len(&self) -> usize {
         match self {
-            Self::Mapped(d) => d.reader().entries().len(),
             Self::Parsed(d) => d.reader().entries().len(),
         }
     }
@@ -353,15 +349,7 @@ impl OpenedDictionary {
         limit: i32,
     ) -> Result<Vec<(String, String)>, String> {
         match self {
-            Self::Mapped(d) => search_in(d.as_ref(), query, method, limit),
             Self::Parsed(d) => search_in(d.as_ref(), query, method, limit),
-        }
-    }
-
-    fn resource(&self, name: &str) -> Result<Vec<u8>, String> {
-        match self {
-            Self::Mapped(d) => load_resource(d.resources(), name),
-            Self::Parsed(d) => load_resource(d.resources(), name),
         }
     }
 }
@@ -402,15 +390,6 @@ fn load_resource(resources: &wodix::Resources, name: &str) -> Result<Vec<u8>, St
 
 fn opened(path: &str) -> Result<OpenedDictionary, String> {
     {
-        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-        let guard = cache
-            .lock()
-            .map_err(|_| "mdict cache lock poisoned".to_string())?;
-        if let Some(d) = guard.get(path) {
-            return Ok(OpenedDictionary::Mapped(Arc::clone(d)));
-        }
-    }
-    {
         let cache = PARSED_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
         let guard = cache
             .lock()
@@ -420,35 +399,23 @@ fn opened(path: &str) -> Result<OpenedDictionary, String> {
         }
     }
 
-    match unsafe { Mdx::open(Path::new(path)) } {
-        Ok(dictionary) => {
-            let dictionary = Arc::new(dictionary);
-            let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-            let mut guard = cache
-                .lock()
-                .map_err(|_| "mdict cache lock poisoned".to_string())?;
-            let entry = guard
-                .entry(path.to_string())
-                .or_insert_with(|| Arc::clone(&dictionary));
-            Ok(OpenedDictionary::Mapped(Arc::clone(entry)))
-        }
-        Err(open_err) => {
-            let bytes = std::fs::read(path).map_err(|e| {
-                format!("open {path}: {open_err}; read {path}: {e}")
-            })?;
-            let dictionary = Mdx::parse(bytes, "")
-                .map_err(|e| format!("open {path}: {open_err}; parse {path}: {e}"))?;
-            let dictionary = Arc::new(dictionary);
-            let cache = PARSED_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-            let mut guard = cache
-                .lock()
-                .map_err(|_| "mdict cache lock poisoned".to_string())?;
-            let entry = guard
-                .entry(path.to_string())
-                .or_insert_with(|| Arc::clone(&dictionary));
-            Ok(OpenedDictionary::Parsed(Arc::clone(entry)))
-        }
-    }
+    // ponytail: each MDX is now held fully in RAM (largest local file ~50MB,
+    // ~260MB for all). Memory-lean upgrade path: immutable snapshot copy + mmap.
+    let bytes = std::fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    let fallback = Path::new(path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("mdx");
+    let dictionary = Mdx::parse(bytes, fallback).map_err(|e| format!("parse {path}: {e}"))?;
+    let dictionary = Arc::new(dictionary);
+    let cache = PARSED_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = cache
+        .lock()
+        .map_err(|_| "mdict cache lock poisoned".to_string())?;
+    let entry = guard
+        .entry(path.to_string())
+        .or_insert_with(|| Arc::clone(&dictionary));
+    Ok(OpenedDictionary::Parsed(Arc::clone(entry)))
 }
 
 /// Parse an MDX file into a searchable dictionary.
@@ -592,8 +559,11 @@ pub fn search(
 
 /// Load a binary resource (from a neighboring `.mdd`) associated with an MDX file.
 pub fn resource(path: &str, name: &str) -> Result<Vec<u8>, String> {
-    let dictionary = opened(path)?;
-    dictionary.resource(name)
+    // Residual: the unsafe open is one-shot per resource call (window = call
+    // duration), not a long-lived mapping cached for the process lifetime.
+    let resources = unsafe { wodix::Resources::discover_with(Path::new(path), wodix::Limits::default()) }
+        .map_err(|e| format!("discover resources for {path}: {e}"))?;
+    load_resource(&resources, name)
 }
 
 /// Number of entries in a cached-opened MDX dictionary.
