@@ -292,7 +292,10 @@ static void collect_search(Handle *h, EB_Error_Code (*search)(EB_Book *),
     EB_Hit hits[512];
     for (;;) {
         int n = 0;
-        if (eb_hit_list(&h->book, 512, hits, &n) != EB_SUCCESS) break;
+        if (eb_hit_list(&h->book, 512, hits, &n) != EB_SUCCESS) {
+            *failed = 1;
+            return;
+        }
         if (n <= 0) break;
         for (int i = 0; i < n; i++) {
             if (pos_map_add(map, hits[i].text, hits[i].heading) < 0) {
@@ -345,10 +348,19 @@ int book_foreach_entry(void *vh, eb_entry_cb cb, void *ctx) {
         ssize_t hlen = 0;
         ssize_t tlen = 0;
 
-        if (eb_seek_text(&h->book, &hp) != EB_SUCCESS) continue;
+        if (eb_seek_text(&h->book, &hp) != EB_SUCCESS) {
+            failed = 1;
+            break;
+        }
         if (eb_read_heading(&h->book, NULL, &h->hookset, NULL,
-                            h_in_sz, hraw, &hlen) != EB_SUCCESS) continue;
-        if (hlen < 0) continue;
+                            h_in_sz, hraw, &hlen) != EB_SUCCESS) {
+            failed = 1;
+            break;
+        }
+        if (hlen < 0) {
+            failed = 1;
+            break;
+        }
 
         if (eb_seek_text(&h->book, &tp) == EB_SUCCESS &&
             eb_read_text(&h->book, NULL, &h->hookset, NULL,
@@ -369,6 +381,7 @@ int book_foreach_entry(void *vh, eb_entry_cb cb, void *ctx) {
     free(hout);
     free(tout);
     pos_map_free(&map);
+    if (failed) return -1;
     return count;
 }
 
