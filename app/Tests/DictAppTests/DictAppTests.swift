@@ -114,6 +114,8 @@ final class DictAppTests: XCTestCase {
         // No kana-only bracket group → unchanged fallback (empty when no 【).
         XCTAssertEqual(reading("語源"), "")
         XCTAssertEqual(reading("語彙【ごい】"), "ごい")
+    }
+
     // MARK: - Favorite id collisions
 
     func testFavoriteIDIsCollisionFreeAndStable() {
