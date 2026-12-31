@@ -2,10 +2,13 @@
 
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::{params, params_from_iter, types::Value, Connection, OpenFlags};
 
 pub mod mdict;
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 mod ffi {
     use super::*;
@@ -264,7 +267,11 @@ fn ft_open_read_only(db_path: &str) -> Result<Connection, String> {
 /// Returns the number of indexed entries.
 pub fn ft_build(book_path: &str, db_path: &str) -> Result<usize, String> {
     init()?;
-    let tmp_path = format!("{db_path}.tmp.{}", std::process::id());
+    let tmp_path = format!(
+        "{db_path}.tmp.{}.{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
     ft_remove_db_files(&tmp_path);
 
     let built = (|| -> Result<usize, String> {
