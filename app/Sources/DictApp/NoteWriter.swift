@@ -296,13 +296,21 @@ enum NoteWriter {
 
     /// ponytail: dictionary titles are display strings and practically never contain
     /// newlines; collapse them to spaces so a marker comment always stays on its own line.
-    /// A title containing "--" would technically make an invalid HTML comment, which is
-    /// acceptable here.
+    /// A title containing "--" would make an invalid HTML comment, so break hyphen runs
+    /// (`--` -> `- -`) too.
     private static func markerTitle(_ dictTitle: String) -> String {
-        dictTitle
+        let flattened = dictTitle
             .replacingOccurrences(of: "\r\n", with: " ")
             .replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
+        var out = ""
+        for ch in flattened {
+            if ch == "-", out.last == "-" {
+                out.append(" ")
+            }
+            out.append(ch)
+        }
+        return out
     }
 
     private static func beginMarker(for dictTitle: String) -> String {
@@ -313,11 +321,48 @@ enum NoteWriter {
         "<!-- quirel:end \(markerTitle(dictTitle)) -->"
     }
 
-    private static func containsQuirelMarker(_ text: String) -> Bool {
-        text.components(separatedBy: "\n").contains { line in
+    private static let markerBeginPrefix = "<!-- quirel:begin "
+    private static let markerEndPrefix = "<!-- quirel:end "
+    private static let markerSuffix = " -->"
+
+    private static func isBeginMarkerLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        return trimmed.hasPrefix(markerBeginPrefix) && trimmed.hasSuffix(markerSuffix)
+    }
+
+    /// True only when the file has BOTH exact marker lines for this dictionary title.
+    /// A stray handwritten line that merely starts with the prefix must not flip a legacy
+    /// note into marker mode, and another dictionary's markers must not affect this one.
+    private static func containsQuirelMarkerPair(_ text: String, dictTitle: String) -> Bool {
+        let begin = beginMarker(for: dictTitle)
+        let end = endMarker(for: dictTitle)
+        var hasBegin = false
+        var hasEnd = false
+        for line in text.components(separatedBy: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            return trimmed.hasPrefix("<!-- quirel:begin ") || trimmed.hasPrefix("<!-- quirel:end ")
+            if trimmed == begin { hasBegin = true }
+            if trimmed == end { hasEnd = true }
         }
+        return hasBegin && hasEnd
+    }
+
+    /// File-level check used only when adding a brand-new dictionary section:
+    /// an exact matching begin/end pair for some dictionary marks the note as marker-managed.
+    private static func containsAnyQuirelMarkerPair(_ text: String) -> Bool {
+        let lines = text.components(separatedBy: "\n").map {
+            $0.trimmingCharacters(in: .whitespaces)
+        }
+        var beginTitles = Set<String>()
+        for line in lines where line.hasPrefix(markerBeginPrefix) && line.hasSuffix(markerSuffix) {
+            let title = String(line.dropFirst(markerBeginPrefix.count).dropLast(markerSuffix.count))
+            beginTitles.insert(title)
+        }
+        guard !beginTitles.isEmpty else { return false }
+        for line in lines where line.hasPrefix(markerEndPrefix) && line.hasSuffix(markerSuffix) {
+            let title = String(line.dropFirst(markerEndPrefix.count).dropLast(markerSuffix.count))
+            if beginTitles.contains(title) { return true }
+        }
+        return false
     }
 
     private static func sectionBlockLines(for hit: Hit) -> [String] {
@@ -329,20 +374,40 @@ enum NoteWriter {
         return [headingLine, ""] + quoteLines
     }
 
+    private static func sectionTarget(for hit: Hit) -> String {
+        "## \(hit.dictTitle)".trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Returns the start line of the dictionary section only when the template yields
+    /// exactly one `## `-style section (the single-section case). Logseq templates
+    /// (`- ## ...`) and multi-section templates deliberately keep legacy behavior.
+    private static func singleDictionarySectionStart(in lines: [String], hit: Hit) -> Int? {
+        let sectionStarts = lines.indices.filter { lines[$0].hasPrefix("## ") }
+        guard sectionStarts.count == 1 else { return nil }
+        let start = sectionStarts[0]
+        return lines[start].trimmingCharacters(in: .whitespaces) == sectionTarget(for: hit) ? start : nil
+    }
+
+    private static func templateHasSingleDictionarySection(_ template: String, hit: Hit) -> Bool {
+        let expanded = NoteTemplate.expand(template, hit: hit)
+        var lines = expanded.components(separatedBy: "\n")
+        if expanded.hasSuffix("\n"), lines.last == "" {
+            lines.removeLast()
+        }
+        return singleDictionarySectionStart(in: lines, hit: hit) != nil
+    }
+
     /// Fence the generated dictionary section of a freshly expanded new note.
-    /// Only wraps the section when the template yields exactly one `## {{辞書}}` section.
+    /// Only wraps the section when the expanded template has exactly one `## ` section.
     static func fencedInitialNote(_ expanded: String, hit: Hit) -> String {
-        let target = "## \(hit.dictTitle)".trimmingCharacters(in: .whitespaces)
         let hadTrailingNewline = expanded.hasSuffix("\n")
         var lines = expanded.components(separatedBy: "\n")
         if hadTrailingNewline, lines.last == "" {
             lines.removeLast()
         }
-        let sectionStarts = lines.indices.filter {
-            lines[$0].trimmingCharacters(in: .whitespaces) == target
+        guard let start = singleDictionarySectionStart(in: lines, hit: hit) else {
+            return expanded
         }
-        guard sectionStarts.count == 1 else { return expanded }
-        let start = sectionStarts[0]
         var end = start + 1
         while end < lines.count && !lines[end].hasPrefix("## ") {
             end += 1
@@ -384,23 +449,19 @@ enum NoteWriter {
         return result
     }
 
-    static func mergedSection(existing: String, hit: Hit) -> String {
-        if let updated = fencedSectionReplacement(existing: existing, hit: hit) {
+    static func mergedSection(
+        existing: String,
+        hit: Hit,
+        template: String = NoteTemplate.default
+    ) -> String {
+        let fencingAllowed = templateHasSingleDictionarySection(template, hit: hit)
+        if fencingAllowed, let updated = fencedSectionReplacement(existing: existing, hit: hit) {
             return updated
         }
 
         let dictTitle = hit.dictTitle
-        let headingLine = "## \(dictTitle)"
-        let target = headingLine.trimmingCharacters(in: .whitespaces)
+        let target = sectionTarget(for: hit)
         let blockLines = sectionBlockLines(for: hit)
-        let usesMarkers = containsQuirelMarker(existing)
-        let replacementLines: [String]
-        if usesMarkers {
-            replacementLines = [beginMarker(for: dictTitle)] + blockLines + [endMarker(for: dictTitle)]
-        } else {
-            replacementLines = blockLines
-        }
-        let sectionBody = replacementLines.joined(separator: "\n") + "\n"
 
         let hadTrailingNewline = existing.hasSuffix("\n")
         var lines = existing.components(separatedBy: "\n")
@@ -410,8 +471,15 @@ enum NoteWriter {
         if let start = lines.firstIndex(where: {
             $0.trimmingCharacters(in: .whitespaces) == target
         }) {
+            let usesMarkers = fencingAllowed
+                && containsQuirelMarkerPair(existing, dictTitle: dictTitle)
+            let replacementLines = usesMarkers
+                ? [beginMarker(for: dictTitle)] + blockLines + [endMarker(for: dictTitle)]
+                : blockLines
             var end = start + 1
-            while end < lines.count && !lines[end].hasPrefix("## ") {
+            while end < lines.count
+                && !lines[end].hasPrefix("## ")
+                && !isBeginMarkerLine(lines[end]) {
                 end += 1
             }
             var newLines = Array(lines[..<start])
@@ -423,6 +491,12 @@ enum NoteWriter {
             }
             return result
         }
+
+        let usesMarkers = fencingAllowed && containsAnyQuirelMarkerPair(existing)
+        let replacementLines = usesMarkers
+            ? [beginMarker(for: dictTitle)] + blockLines + [endMarker(for: dictTitle)]
+            : blockLines
+        let sectionBody = replacementLines.joined(separator: "\n") + "\n"
 
         if existing.isEmpty {
             return sectionBody
@@ -481,7 +555,7 @@ enum NoteWriter {
                         expected: expected
                     ))
                 }
-                let updated = mergedSection(existing: existing, hit: hit)
+                let updated = mergedSection(existing: existing, hit: hit, template: template)
                 try updated.write(to: url, atomically: true, encoding: .utf8)
             } else {
                 let expanded = NoteTemplate.expand(template, hit: hit)

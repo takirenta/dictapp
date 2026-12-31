@@ -297,6 +297,179 @@ final class DictAppTests: XCTestCase {
         }
     }
 
+    func testSequentialSaveWithAnotherDictionaryAddsMarkersAndPreservesHandwriting() throws {
+        let heading = "逐次保存"
+        let handwritten = "手書きのメモ"
+        let hitX = Hit(heading: heading, segments: [.text("X専用本文")], dictTitle: "辞典X")
+        let hitY = Hit(heading: heading, segments: [.text("Y専用本文")], dictTitle: "辞典Y")
+
+        let first = NoteWriter.save(hit: hitX, to: notesFolder, template: NoteTemplate.default)
+        let url: URL
+        switch first {
+        case .success(let savedURL):
+            url = savedURL
+        case .failure(let error):
+            XCTFail("First save failed: \(error)")
+            return
+        }
+
+        let xBlock = """
+        <!-- quirel:begin 辞典X -->
+        ## 辞典X
+
+        > X専用本文
+        <!-- quirel:end 辞典X -->
+        """
+        var afterFirst = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(afterFirst.contains(xBlock), afterFirst)
+        afterFirst += "\n\(handwritten)\n"
+        try afterFirst.write(to: url, atomically: true, encoding: .utf8)
+
+        let second = NoteWriter.save(hit: hitY, to: notesFolder, template: NoteTemplate.default)
+        guard case .success = second else {
+            XCTFail("Second save failed: \(second)")
+            return
+        }
+
+        let updated = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(updated.contains("<!-- quirel:begin 辞典Y -->"), updated)
+        XCTAssertTrue(updated.contains("<!-- quirel:end 辞典Y -->"), updated)
+        XCTAssertTrue(updated.contains(xBlock), updated)
+        XCTAssertTrue(updated.contains(handwritten), updated)
+    }
+
+    func testHandwrittenMarkerPrefixDoesNotFlipLegacyNoteIntoMarkerMode() throws {
+        let heading = "手書きノート"
+        let url = notesFolder.appendingPathComponent(
+            NoteWriter.sanitizedFileName(for: heading) + ".md"
+        )
+        let original = """
+        # 手書きノート
+
+        <!-- quirel:begin hello
+
+        ## 辞典X
+
+        > 古い本文
+        """
+        try (original + "\n").write(to: url, atomically: true, encoding: .utf8)
+
+        let hit = Hit(heading: heading, segments: [.text("新しい本文")], dictTitle: "辞典X")
+        let result = NoteWriter.save(hit: hit, to: notesFolder, template: NoteTemplate.default)
+        guard case .success = result else {
+            XCTFail("Save failed: \(result)")
+            return
+        }
+
+        let updated = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(updated.contains("<!-- quirel:begin hello"), updated)
+        XCTAssertTrue(updated.contains("> 新しい本文"), updated)
+        XCTAssertFalse(updated.contains("<!-- quirel:begin 辞典X -->"), updated)
+        XCTAssertFalse(updated.contains("<!-- quirel:end 辞典X -->"), updated)
+    }
+
+    func testAnotherDictionaryMarkersDoNotChangeLegacySectionBehavior() throws {
+        let heading = "別辞典ノート"
+        let url = notesFolder.appendingPathComponent(
+            NoteWriter.sanitizedFileName(for: heading) + ".md"
+        )
+        let original = """
+        # 別辞典ノート
+
+        <!-- quirel:begin 辞典Y -->
+        ## 辞典Y
+
+        > Yの本文
+        <!-- quirel:end 辞典Y -->
+
+        ## 辞典X
+
+        > 古いX本文
+        """
+        try (original + "\n").write(to: url, atomically: true, encoding: .utf8)
+
+        let hit = Hit(heading: heading, segments: [.text("新しいX本文")], dictTitle: "辞典X")
+        let result = NoteWriter.save(hit: hit, to: notesFolder, template: NoteTemplate.default)
+        guard case .success = result else {
+            XCTFail("Save failed: \(result)")
+            return
+        }
+
+        let updated = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(updated.contains("<!-- quirel:begin 辞典Y -->"), updated)
+        XCTAssertTrue(updated.contains("<!-- quirel:end 辞典Y -->"), updated)
+        XCTAssertTrue(updated.contains("> Yの本文"), updated)
+        XCTAssertTrue(updated.contains("## 辞典X\n\n> 新しいX本文"), updated)
+        XCTAssertFalse(updated.contains("<!-- quirel:begin 辞典X -->"), updated)
+        XCTAssertFalse(updated.contains("<!-- quirel:end 辞典X -->"), updated)
+    }
+
+    func testMarkerTitleBreaksDoubleHyphens() throws {
+        let hit = Hit(heading: "二重ハイフン", segments: [.text("本文")], dictTitle: "辞典--X")
+        let first = NoteWriter.save(hit: hit, to: notesFolder, template: NoteTemplate.default)
+        let url: URL
+        switch first {
+        case .success(let savedURL):
+            url = savedURL
+        case .failure(let error):
+            XCTFail("First save failed: \(error)")
+            return
+        }
+
+        let text = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(text.contains("<!-- quirel:begin 辞典- -X -->"), text)
+        XCTAssertTrue(text.contains("<!-- quirel:end 辞典- -X -->"), text)
+        XCTAssertFalse(text.contains("辞典--X -->"), text)
+
+        let second = NoteWriter.save(hit: hit, to: notesFolder, template: NoteTemplate.default)
+        guard case .success = second else {
+            XCTFail("Second save failed: \(second)")
+            return
+        }
+        let updated = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertEqual(updated.components(separatedBy: "<!-- quirel:begin 辞典- -X -->").count, 2)
+        XCTAssertEqual(updated.components(separatedBy: "<!-- quirel:end 辞典- -X -->").count, 2)
+    }
+
+    func testLogseqAndMultiSectionTemplatesAreNotFenced() throws {
+        let logseqHit = Hit(heading: "ログ", segments: [.text("ログ本文")], dictTitle: "辞典X")
+        let first = NoteWriter.save(hit: logseqHit, to: notesFolder, template: NoteTemplate.logseqPreset)
+        let logseqURL: URL
+        switch first {
+        case .success(let savedURL):
+            logseqURL = savedURL
+        case .failure(let error):
+            XCTFail("First save failed: \(error)")
+            return
+        }
+        let logseqText = try String(contentsOf: logseqURL, encoding: .utf8)
+        XCTAssertFalse(logseqText.contains("quirel:"), logseqText)
+
+        let template = """
+        # {{見出し}}
+
+        ## {{辞書}}
+
+        {{引用}}
+
+        ## メモ
+
+        固定
+        """
+        let multiHit = Hit(heading: "複数節", segments: [.text("複数本文")], dictTitle: "辞典X")
+        let multi = NoteWriter.save(hit: multiHit, to: notesFolder, template: template)
+        let multiURL: URL
+        switch multi {
+        case .success(let savedURL):
+            multiURL = savedURL
+        case .failure(let error):
+            XCTFail("Save failed: \(error)")
+            return
+        }
+        let multiText = try String(contentsOf: multiURL, encoding: .utf8)
+        XCTAssertFalse(multiText.contains("quirel:"), multiText)
+    }
+
     func testSaveHeadinglessTemplateTwiceSucceeds() throws {
         let template = """
         ---
