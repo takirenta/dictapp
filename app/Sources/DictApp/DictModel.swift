@@ -65,7 +65,11 @@ final class DictModel: ObservableObject {
     @Published var isSearching = false
     /// True while `jumpToTerm` is retrying internal query variants, so the UI does
     /// not treat those internal query changes as a new user navigation.
-    private(set) var isNavigating = false
+    @Published private(set) var isNavigating = false
+    /// Query `jumpToTerm` currently expects while `isNavigating` is true. The UI
+    /// compares this with `query` when navigation ends to detect user input that
+    /// arrived during the jump fallback.
+    private(set) var navigationExpectedQuery: String?
     private var isScanning = false
     @Published var candidates: [Candidate] = []
     @Published var status = ""
@@ -108,7 +112,8 @@ final class DictModel: ObservableObject {
 
     private var initialized = false
     private var searchTask: Task<Void, Never>?
-    private var searchWork: Task<Void, Never>?
+    // Only mutated on the MainActor; `nonisolated` lets `deinit` cancel it.
+    private nonisolated(unsafe) var searchWork: Task<Void, Never>?
     private var jumpFallbackTask: Task<Void, Never>?
     private var searchCompletionWaiter: (generation: Int, continuation: CheckedContinuation<Bool, Never>)?
     private var backlinkTask: Task<Void, Never>?
@@ -588,11 +593,13 @@ final class DictModel: ObservableObject {
                 guard await self.awaitSearchCompletion(generation: firstGeneration) else { return }
             }
             guard !Task.isCancelled, self.query == expected, self.hits.isEmpty else { return }
+            self.navigationExpectedQuery = expected
             self.isNavigating = true
             defer { self.isNavigating = false }
             for v in variants {
                 guard !Task.isCancelled, self.query == expected, self.hits.isEmpty else { return }
                 expected = v
+                self.navigationExpectedQuery = v
                 self.query = v
                 self.searchTask?.cancel()
                 self.searchNow()
@@ -604,6 +611,7 @@ final class DictModel: ObservableObject {
                 if !self.hits.isEmpty { return }
             }
             guard !Task.isCancelled, self.query == expected, self.hits.isEmpty else { return }
+            self.navigationExpectedQuery = term
             self.query = term
             self.searchTask?.cancel()
             self.searchNow()
@@ -1266,7 +1274,11 @@ final class DictModel: ObservableObject {
             if out.count >= maxTotal { break }
             if d.kind == .userDict {
                 let limit = min(perBook, maxTotal - out.count)
-                let hits = UserDict.search(path: d.path, query: q, method: method, limit: limit, title: d.title)
+                var hits: [Hit] = []
+                for v in bookQueries {
+                    hits = UserDict.search(path: d.path, query: v, method: method, limit: limit, title: d.title)
+                    if !hits.isEmpty { break }
+                }
                 if !hits.isEmpty {
                     out.append(contentsOf: hits.prefix(maxTotal - out.count))
                     booksWithHits += 1
@@ -1275,7 +1287,11 @@ final class DictModel: ObservableObject {
             }
             if d.kind == .mdict {
                 let limit = min(perBook, maxTotal - out.count)
-                let hits = Self.searchMDictFile(path: d.path, query: q, method: method, limit: Int32(limit), title: d.title)
+                var hits: [Hit] = []
+                for v in bookQueries {
+                    hits = Self.searchMDictFileOnce(path: d.path, query: v, method: method, limit: Int32(limit), title: d.title)
+                    if !hits.isEmpty { break }
+                }
                 if !hits.isEmpty {
                     out.append(contentsOf: hits.prefix(maxTotal - out.count))
                     booksWithHits += 1

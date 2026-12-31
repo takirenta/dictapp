@@ -1401,6 +1401,14 @@ struct ContentView: View {
             }
             isNavigating = false
         }
+        .onChange(of: model.isNavigating) { navigating in
+            // A user query typed while jump fallback was running bypassed the
+            // query-onChange guard above; clear the stack once navigation ends
+            // unless the query is still the jump's expected value.
+            guard !navigating,
+                  model.query != model.navigationExpectedQuery else { return }
+            navStack.removeAll()
+        }
         .onChange(of: model.hits.map(\.id)) { _ in
             syncSelection()
         }
