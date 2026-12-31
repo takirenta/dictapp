@@ -1,0 +1,52 @@
+# Task: tie `Hit` to the `Book` lifetime in the Rust core (use-after-free / dangling pointer)
+
+Repo (worktree root = cwd): dictapp. Edit `core/src/lib.rs` and, only as needed to keep them
+compiling, the bin tools that call `Book::search` (`core/src/bin/bench.rs`, `gaiji.rs`,
+`probe.rs`, `methodcmp.rs`, `timecmp.rs`). Do NOT touch `core/csrc/shim.c`, the C ABI
+(`*_c` functions), or the Swift app.
+
+## Context (from an external code review; verified against the source)
+- `Hit` (core/src/lib.rs, ~line 197-205) stores a raw pointer to the `Book` struct itself:
+  ```rust
+  pub struct Hit { book: *const Book, idx: i32 }
+  impl Hit {
+      pub fn heading(&self) -> String { unsafe { (*self.book).hit_heading(self.idx) } }
+      pub fn text(&self) -> String { unsafe { (*self.book).hit_text(self.idx) } }
+  }
+  ```
+  and `search()` (~line 78-84) creates them as `Hit { book: self as *const Book, idx: i }`.
+- Two failure modes: (a) if the `Book` is dropped (its `Drop` calls `book_close`), existing `Hit`s
+  dereference a closed C handle; (b) the pointer targets the `Book` struct's own address, so merely
+  MOVING the `Book` (returning it, storing it in a Vec) after `search()` leaves every `Hit`
+  pointing at the old location. Nothing in the type system prevents either today.
+
+## Requirements
+1. Change to a borrowed design:
+   ```rust
+   pub struct Hit<'a> { book: &'a Book, idx: i32 }
+   pub fn search(&self, method: i32, word: &str, max: i32) -> Result<Vec<Hit<'_>>, String>
+   ```
+   `heading()`/`text()` then need no `unsafe` dereference of a raw pointer.
+2. Update every in-repo caller (the bins above) so `cargo build --release --bins` passes.
+   Callers that currently store hits beyond the book's scope must be restructured to consume the
+   hits while the book is alive (e.g. map to owned `String`s first) — do not reintroduce raw
+   pointers or transmutes to work around the borrow checker.
+3. Add a compile-fail doctest on `search` (or on `Hit`) demonstrating that using a hit after the
+   book is dropped does not compile:
+   ````
+   /// ```compile_fail
+   /// // hits must not outlive the book …
+   /// ```
+   ````
+   Keep it minimal and make sure `cargo test --release` (which runs doctests) passes.
+4. Do not change any C ABI signature or behaviour; the Swift side uses the C functions directly
+   and must be unaffected.
+
+## Verify
+```
+cd core && cargo test --release 2>&1 | tail -8
+cd core && cargo build --release --bins 2>&1 | tail -3
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # still compiles
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "core: Hit borrows its Book (Hit<'a>), removing dangling-pointer path"`.
+Report: diff stat, test output tail, commit hash, deviations (especially any caller restructuring).
