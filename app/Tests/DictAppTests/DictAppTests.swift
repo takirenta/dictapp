@@ -97,6 +97,19 @@ final class DictAppTests: XCTestCase {
         XCTAssertEqual(expanded, "語彙|[[語彙]]|辞書|本文")
     }
 
+    // MARK: - Favorite id collisions
+
+    func testFavoriteIDIsCollisionFreeAndStable() {
+        let first = Favorite(heading: "c", dict: "a|b", body: "", added: Date())
+        let second = Favorite(heading: "b|c", dict: "a", body: "", added: Date())
+        XCTAssertNotEqual(first.id, second.id)
+
+        let a = Favorite(heading: "y", dict: "x", body: "", added: Date(timeIntervalSince1970: 0))
+        let b = Favorite(heading: "y", dict: "x", body: "other", added: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(a.id, b.id)
+        XCTAssertEqual(a.id, Favorite(heading: "y", dict: "x", body: "other", added: Date()).id)
+    }
+
     // MARK: - Note filename collisions
 
     func testSanitizedFileNameCollidesForDifferentHeadings() {

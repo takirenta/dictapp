@@ -69,7 +69,7 @@ struct HistoryItem: Codable, Identifiable, Equatable {
 }
 
 struct Favorite: Codable, Identifiable, Equatable {
-    var id: String { dict + "|" + heading }
+    var id: String { "\(dict.utf8.count):\(dict)|\(heading.utf8.count):\(heading)" }
     let heading: String
     let dict: String
     let body: String
