@@ -159,6 +159,106 @@ final class DictAppTests: XCTestCase {
         }
     }
 
+    func testNewSaveFencesGeneratedSectionWithMarkers() throws {
+        let hit = Hit(heading: "マーカー", segments: [.text("本文")], dictTitle: "辞典X")
+        let result = NoteWriter.save(hit: hit, to: notesFolder, template: NoteTemplate.default)
+        let url: URL
+        switch result {
+        case .success(let savedURL):
+            url = savedURL
+        case .failure(let error):
+            XCTFail("Save failed: \(error)")
+            return
+        }
+        let text = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(text.hasPrefix("---\n"), text)
+        XCTAssertTrue(text.contains("# マーカー"), text)
+        XCTAssertTrue(text.contains("""
+        <!-- quirel:begin 辞典X -->
+        ## 辞典X
+
+        > 本文
+        <!-- quirel:end 辞典X -->
+        """), text)
+    }
+
+    func testResaveOverMarkerFencedSectionReplacesOnlyInterior() throws {
+        let heading = "再生成"
+        let firstHit = Hit(heading: heading, segments: [.text("古い本文")], dictTitle: "辞典X")
+        let firstResult = NoteWriter.save(hit: firstHit, to: notesFolder, template: NoteTemplate.default)
+        let url: URL
+        switch firstResult {
+        case .success(let savedURL):
+            url = savedURL
+        case .failure(let error):
+            XCTFail("First save failed: \(error)")
+            return
+        }
+
+        let trailing = "手書きのメモ\n\n## 次の節\n\n次の本文\n"
+        let original = try String(contentsOf: url, encoding: .utf8)
+        try (original + "\n" + trailing).write(to: url, atomically: true, encoding: .utf8)
+
+        let secondHit = Hit(heading: heading, segments: [.text("新しい本文")], dictTitle: "辞典X")
+        let secondResult = NoteWriter.save(hit: secondHit, to: notesFolder, template: NoteTemplate.default)
+        guard case .success = secondResult else {
+            XCTFail("Second save failed: \(secondResult)")
+            return
+        }
+
+        let updated = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertFalse(updated.contains("> 古い本文"), updated)
+        XCTAssertTrue(updated.contains("""
+        <!-- quirel:begin 辞典X -->
+        ## 辞典X
+
+        > 新しい本文
+        <!-- quirel:end 辞典X -->
+        """), updated)
+        XCTAssertEqual(
+            updated.components(separatedBy: "<!-- quirel:end 辞典X -->\n").last,
+            trailing
+        )
+        XCTAssertEqual(updated.components(separatedBy: "<!-- quirel:begin 辞典X -->").count, 2)
+        XCTAssertEqual(updated.components(separatedBy: "<!-- quirel:end 辞典X -->").count, 2)
+    }
+
+    func testLegacyNoteWithoutMarkersKeepsReplaceBehavior() throws {
+        let heading = "従来ノート"
+        let url = notesFolder.appendingPathComponent(
+            NoteWriter.sanitizedFileName(for: heading) + ".md"
+        )
+        let original = """
+        # 従来ノート
+
+        ## 辞典X
+
+        > 古い本文
+
+        古いメモ
+
+        ## 次の節
+
+        次の本文
+        """
+        try (original + "\n").write(to: url, atomically: true, encoding: .utf8)
+
+        let hit = Hit(heading: heading, segments: [.text("新しい本文")], dictTitle: "辞典X")
+        let result = NoteWriter.save(hit: hit, to: notesFolder, template: NoteTemplate.default)
+        guard case .success = result else {
+            XCTFail("Save failed: \(result)")
+            return
+        }
+
+        let updated = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertEqual(
+            updated,
+            "# 従来ノート\n\n## 辞典X\n\n> 新しい本文\n## 次の節\n\n次の本文\n"
+        )
+        XCTAssertFalse(updated.contains("quirel:begin"), updated)
+        XCTAssertFalse(updated.contains("quirel:end"), updated)
+    }
+
     func testConcurrentSavesToSameFileKeepBothSections() throws {
         let heading = "並行保存"
         let hits = [

@@ -294,15 +294,113 @@ enum NoteWriter {
         return truncated.isEmpty ? "無題" : truncated
     }
 
-    static func mergedSection(existing: String, hit: Hit) -> String {
+    /// ponytail: dictionary titles are display strings and practically never contain
+    /// newlines; collapse them to spaces so a marker comment always stays on its own line.
+    /// A title containing "--" would technically make an invalid HTML comment, which is
+    /// acceptable here.
+    private static func markerTitle(_ dictTitle: String) -> String {
+        dictTitle
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+    }
+
+    private static func beginMarker(for dictTitle: String) -> String {
+        "<!-- quirel:begin \(markerTitle(dictTitle)) -->"
+    }
+
+    private static func endMarker(for dictTitle: String) -> String {
+        "<!-- quirel:end \(markerTitle(dictTitle)) -->"
+    }
+
+    private static func containsQuirelMarker(_ text: String) -> Bool {
+        text.components(separatedBy: "\n").contains { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            return trimmed.hasPrefix("<!-- quirel:begin ") || trimmed.hasPrefix("<!-- quirel:end ")
+        }
+    }
+
+    private static func sectionBlockLines(for hit: Hit) -> [String] {
         let dictTitle = hit.dictTitle
         let headingLine = "## \(dictTitle)"
-        let target = headingLine.trimmingCharacters(in: .whitespaces)
         let quoteLines = quoteBlock(for: hit)
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map(String.init)
-        let blockLines = [headingLine, ""] + quoteLines
-        let sectionBody = blockLines.joined(separator: "\n") + "\n"
+        return [headingLine, ""] + quoteLines
+    }
+
+    /// Fence the generated dictionary section of a freshly expanded new note.
+    /// Only wraps the section when the template yields exactly one `## {{辞書}}` section.
+    static func fencedInitialNote(_ expanded: String, hit: Hit) -> String {
+        let target = "## \(hit.dictTitle)".trimmingCharacters(in: .whitespaces)
+        let hadTrailingNewline = expanded.hasSuffix("\n")
+        var lines = expanded.components(separatedBy: "\n")
+        if hadTrailingNewline, lines.last == "" {
+            lines.removeLast()
+        }
+        let sectionStarts = lines.indices.filter {
+            lines[$0].trimmingCharacters(in: .whitespaces) == target
+        }
+        guard sectionStarts.count == 1 else { return expanded }
+        let start = sectionStarts[0]
+        var end = start + 1
+        while end < lines.count && !lines[end].hasPrefix("## ") {
+            end += 1
+        }
+        var newLines = Array(lines[..<start])
+        newLines.append(beginMarker(for: hit.dictTitle))
+        newLines.append(contentsOf: lines[start..<end])
+        newLines.append(endMarker(for: hit.dictTitle))
+        newLines.append(contentsOf: lines[end...])
+        var result = newLines.joined(separator: "\n")
+        if hadTrailingNewline {
+            result += "\n"
+        }
+        return result
+    }
+
+    private static func fencedSectionReplacement(existing: String, hit: Hit) -> String? {
+        let begin = beginMarker(for: hit.dictTitle)
+        let end = endMarker(for: hit.dictTitle)
+        let hadTrailingNewline = existing.hasSuffix("\n")
+        var lines = existing.components(separatedBy: "\n")
+        if hadTrailingNewline, lines.last == "" {
+            lines.removeLast()
+        }
+        guard let start = lines.firstIndex(where: {
+            $0.trimmingCharacters(in: .whitespaces) == begin
+        }) else { return nil }
+        guard let finish = lines[(start + 1)...].firstIndex(where: {
+            $0.trimmingCharacters(in: .whitespaces) == end
+        }) else { return nil }
+
+        var newLines = Array(lines[..<(start + 1)])
+        newLines.append(contentsOf: sectionBlockLines(for: hit))
+        newLines.append(contentsOf: lines[finish...])
+        var result = newLines.joined(separator: "\n")
+        if hadTrailingNewline || finish == lines.count - 1 {
+            result += "\n"
+        }
+        return result
+    }
+
+    static func mergedSection(existing: String, hit: Hit) -> String {
+        if let updated = fencedSectionReplacement(existing: existing, hit: hit) {
+            return updated
+        }
+
+        let dictTitle = hit.dictTitle
+        let headingLine = "## \(dictTitle)"
+        let target = headingLine.trimmingCharacters(in: .whitespaces)
+        let blockLines = sectionBlockLines(for: hit)
+        let usesMarkers = containsQuirelMarker(existing)
+        let replacementLines: [String]
+        if usesMarkers {
+            replacementLines = [beginMarker(for: dictTitle)] + blockLines + [endMarker(for: dictTitle)]
+        } else {
+            replacementLines = blockLines
+        }
+        let sectionBody = replacementLines.joined(separator: "\n") + "\n"
 
         let hadTrailingNewline = existing.hasSuffix("\n")
         var lines = existing.components(separatedBy: "\n")
@@ -317,7 +415,7 @@ enum NoteWriter {
                 end += 1
             }
             var newLines = Array(lines[..<start])
-            newLines.append(contentsOf: blockLines)
+            newLines.append(contentsOf: replacementLines)
             newLines.append(contentsOf: lines[end...])
             var result = newLines.joined(separator: "\n")
             if hadTrailingNewline || end == lines.count {
@@ -386,7 +484,8 @@ enum NoteWriter {
                 let updated = mergedSection(existing: existing, hit: hit)
                 try updated.write(to: url, atomically: true, encoding: .utf8)
             } else {
-                let text = NoteTemplate.expand(template, hit: hit)
+                let expanded = NoteTemplate.expand(template, hit: hit)
+                let text = fencedInitialNote(expanded, hit: hit)
                 try text.write(to: url, atomically: true, encoding: .utf8)
             }
             return .success(url)
