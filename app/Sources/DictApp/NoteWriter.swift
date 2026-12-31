@@ -71,6 +71,10 @@ added: {{日付}}
     }
 }
 
+enum NoteWriterError: Error, Equatable {
+    case headingMismatch(existing: String, expected: String)
+}
+
 enum NoteWriter {
     private static let bracketPairs: [(Character, Character)] = [
         ("【", "】"), ("［", "］"), ("[", "]"), ("（", "）"), ("(", ")"),
@@ -303,6 +307,31 @@ enum NoteWriter {
         return updated
     }
 
+    /// Extract the note's top heading line (`# 見出し`, or the logseq preset's `- ## 見出し（辞書）`).
+    private static func storedHeading(in text: String) -> String? {
+        for line in text.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("# ") {
+                return String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            }
+            if trimmed.hasPrefix("- ## ") {
+                let rest = trimmed.dropFirst("- ## ".count)
+                if let paren = rest.firstIndex(where: { $0 == "（" || $0 == "(" }) {
+                    return String(rest[..<paren]).trimmingCharacters(in: .whitespaces)
+                }
+                return String(rest).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
+    }
+
+    private static func headingsMatch(_ a: String, _ b: String) -> Bool {
+        func canonical(_ s: String) -> String {
+            String(s.lowercased().filter { !$0.isWhitespace })
+        }
+        return canonical(a) == canonical(b)
+    }
+
     static func save(hit: Hit, to folder: URL, template: String) -> Result<URL, Error> {
         let fileName = sanitizedFileName(for: hit.heading) + ".md"
         let url = folder.appendingPathComponent(fileName)
@@ -310,6 +339,14 @@ enum NoteWriter {
             let fm = FileManager.default
             if fm.fileExists(atPath: url.path) {
                 let existing = try String(contentsOf: url, encoding: .utf8)
+                let expected = normalizedHeading(hit.heading)
+                let existingHeading = storedHeading(in: existing)
+                guard let existingHeading, headingsMatch(existingHeading, expected) else {
+                    return .failure(NoteWriterError.headingMismatch(
+                        existing: existingHeading ?? "",
+                        expected: expected
+                    ))
+                }
                 let updated = mergedSection(existing: existing, hit: hit)
                 try updated.write(to: url, atomically: true, encoding: .utf8)
             } else {

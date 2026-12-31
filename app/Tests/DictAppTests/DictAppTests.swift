@@ -4,6 +4,21 @@ import SwiftUI
 import CEBP
 
 final class DictAppTests: XCTestCase {
+    private var notesFolder: URL!
+
+    override func setUpWithError() throws {
+        notesFolder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NoteWriterTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: notesFolder, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        if let notesFolder {
+            try? FileManager.default.removeItem(at: notesFolder)
+        }
+        notesFolder = nil
+    }
+
     // MARK: - Marker helpers
 
     func testMarkerCloseHandlesNestedMarkers() {
@@ -70,6 +85,42 @@ final class DictAppTests: XCTestCase {
         let hit = Hit(heading: "語彙", segments: [.text("本文")], dictTitle: "辞書")
         let expanded = NoteTemplate.expand("{{見出し}}|{{リンク}}|{{辞書}}|{{本文}}", hit: hit)
         XCTAssertEqual(expanded, "語彙|[[語彙]]|辞書|本文")
+    }
+
+    // MARK: - Note filename collisions
+
+    func testSanitizedFileNameCollidesForDifferentHeadings() {
+        XCTAssertEqual(NoteWriter.sanitizedFileName(for: "A/B"), "A_B")
+        XCTAssertEqual(
+            NoteWriter.sanitizedFileName(for: "A/B"),
+            NoteWriter.sanitizedFileName(for: "A:B")
+        )
+    }
+
+    func testSaveRejectsDifferentHeadingWithCollidingFileName() throws {
+        let firstHit = Hit(heading: "A/B", segments: [.text("最初の本文")], dictTitle: "辞典X")
+        let collidingHit = Hit(heading: "A:B", segments: [.text("別の本文")], dictTitle: "辞典Y")
+
+        let firstResult = NoteWriter.save(hit: firstHit, to: notesFolder, template: NoteTemplate.default)
+        let url: URL
+        switch firstResult {
+        case .success(let savedURL):
+            url = savedURL
+        case .failure(let error):
+            XCTFail("First save failed: \(error)")
+            return
+        }
+        let before = try Data(contentsOf: url)
+
+        let secondResult = NoteWriter.save(hit: collidingHit, to: notesFolder, template: NoteTemplate.default)
+        switch secondResult {
+        case .success:
+            XCTFail("Save for colliding heading should have failed")
+        case .failure(let error):
+            XCTAssertTrue(error is NoteWriterError, "Unexpected error: \(error)")
+        }
+
+        XCTAssertEqual(try Data(contentsOf: url), before)
     }
 
     // MARK: - Highlighting
