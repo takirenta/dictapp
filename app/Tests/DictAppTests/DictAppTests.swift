@@ -97,6 +97,25 @@ final class DictAppTests: XCTestCase {
         XCTAssertEqual(expanded, "語彙|[[語彙]]|辞書|本文")
     }
 
+    // MARK: - Note reading
+
+    func testReadingPrefersKanaSideOfBrackets() {
+        func reading(_ heading: String) -> String {
+            NoteWriter.reading(for: Hit(heading: heading, segments: [], dictTitle: "テスト辞典"))
+        }
+        // Kanji-first heading with a kana reading in brackets → the kana interior.
+        XCTAssertEqual(reading("石母田正【いしもだしょう】"), "いしもだしょう")
+        XCTAssertEqual(reading("石母田正［いしもだしょう］"), "いしもだしょう")
+        XCTAssertEqual(reading("石母田正[いしもだしょう]"), "いしもだしょう")
+        // Non-kana bracket interior keeps the current kanji-side preference.
+        XCTAssertEqual(reading("集積回路【IC】"), "集積回路")
+        // Kana-first heading with a kanji bracket interior keeps the current kana-side prefix.
+        XCTAssertEqual(reading("いしもだ‐しょう【石母田正】"), "いしもだ‐しょう")
+        // No kana-only bracket group → unchanged fallback (empty when no 【).
+        XCTAssertEqual(reading("語源"), "")
+        XCTAssertEqual(reading("語彙【ごい】"), "ごい")
+    }
+
     // MARK: - Note filename collisions
 
     func testSanitizedFileNameCollidesForDifferentHeadings() {

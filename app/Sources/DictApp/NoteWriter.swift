@@ -223,9 +223,27 @@ enum NoteWriter {
         return ""
     }
 
+    /// Reading for a heading: the kana inside a bracketed group when one is kana-only
+    /// (`石母田正【いしもだしょう】` → いしもだしょう). Otherwise keep the part before `【`
+    /// (`集積回路【IC】` → 集積回路, `いしもだ‐しょう【石母田正】` → いしもだ‐しょう).
     static func reading(for hit: Hit) -> String {
-        guard let idx = hit.heading.firstIndex(of: "【") else { return "" }
-        return String(hit.heading[..<idx]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let heading = hit.heading
+        let kanaBrackets: [(Character, Character)] = [("【", "】"), ("［", "］"), ("[", "]")]
+        for (open, close) in kanaBrackets {
+            var searchStart = heading.startIndex
+            while let o = heading[searchStart...].firstIndex(of: open) {
+                let afterOpen = heading.index(after: o)
+                guard let c = heading[afterOpen...].firstIndex(of: close) else { break }
+                let inside = String(heading[afterOpen..<c])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if isKanaOnly(inside) {
+                    return inside
+                }
+                searchStart = heading.index(after: c)
+            }
+        }
+        guard let idx = heading.firstIndex(of: "【") else { return "" }
+        return String(heading[..<idx]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func plainBody(for hit: Hit) -> String {
