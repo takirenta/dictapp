@@ -50,6 +50,16 @@ final class DictAppTests: XCTestCase {
         XCTAssertEqual(stem, String(format: "%016llx", DictModel.fnv1a64("/x/y")))
     }
 
+    func testDictionaryKindIsCaseInsensitive() {
+        let mdict = DictInfo(path: "/x/FOO.MDX", title: "FOO")
+        XCTAssertTrue(mdict.isMDict)
+        XCTAssertEqual(mdict.kind, .mdict)
+        XCTAssertEqual(DictInfo(path: "/x/foo.usrdict", title: "foo").kind, .userDict)
+        let epwing = DictInfo(path: "/x/foo.EPWING", title: "foo")
+        XCTAssertFalse(epwing.isMDict)
+        XCTAssertEqual(epwing.kind, .epwing)
+    }
+
     // MARK: - Note templates
 
     func testNoteTemplateExpandsHeadingAndLink() {
