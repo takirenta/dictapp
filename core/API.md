@@ -120,7 +120,7 @@ int ft_backlinks_c(const char *db_path, const char *term, int limit,
 Swift (`DictApp`) helpers:
 
 ```swift
-// ~/Library/Application Support/DictApp/ft/<16-hex FNV-1a(book_path)>.sqlite
+// ~/Library/Application Support/Quirel/ft/<16-hex FNV-1a(book_path)>.sqlite
 nonisolated static func fullTextIndexURL(for bookPath: String) -> URL;
 
 // Runs ft_build_c off the main thread; used by DictModel.buildFullTextIndex().

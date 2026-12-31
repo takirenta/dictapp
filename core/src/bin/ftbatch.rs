@@ -1,5 +1,5 @@
 //! Batch-build full-text indexes for every EPWING book that doesn't have one yet.
-//! Mirrors the app: db path = <Application Support>/DictApp/ft/<fnv1a64(book_path) as 16-hex>.sqlite
+//! Mirrors the app: db path = <Application Support>/Quirel/ft/<fnv1a64(book_path) as 16-hex>.sqlite
 //! Usage: ftbatch [root] [--dry]
 
 use std::io::Write;
@@ -23,7 +23,7 @@ fn main() {
         .filter(|a| !a.starts_with("--"))
         .cloned()
         .unwrap_or_else(|| format!("{home}/Dictionaries/epwing"));
-    let dir = std::path::PathBuf::from(&home).join("Library/Application Support/DictApp/ft");
+    let dir = std::path::PathBuf::from(&home).join("Library/Application Support/Quirel/ft");
     std::fs::create_dir_all(&dir).ok();
 
     let books = dictcore::scan_books(&root);
