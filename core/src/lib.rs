@@ -639,24 +639,42 @@ pub extern "C" fn ft_marker_segment_c(
 #[no_mangle]
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub extern "C" fn scan_books_c(root: *const c_char, out: *mut c_char, outsz: c_int) -> c_int {
-    let Ok(root) = (unsafe { CStr::from_ptr(root) }).to_str() else { return -1 };
+    let Some(root) = ft_c_str(root) else {
+        return -1;
+    };
+    if out.is_null() || outsz <= 0 {
+        return -1;
+    }
     init().ok();
-    let paths = scan_books(root);
+    let paths = scan_books(&root);
     let mut buf = String::new();
-    let mut count = 0;
     for p in paths {
         let title = Book::open(&p).map(|b| b.subbooks().into_iter().next().unwrap_or_default()).unwrap_or_default();
         if title.is_empty() { continue; }
         buf.push_str(&format!("{p}\t{title}\n"));
+    }
+    write_scan_lines_c(out, outsz, &buf)
+}
+
+fn write_scan_lines_c(out: *mut c_char, outsz: c_int, buf: &str) -> c_int {
+    if out.is_null() || outsz <= 0 {
+        return -1;
+    }
+    let cap = (outsz as usize).saturating_sub(1);
+    let mut end = 0usize;
+    let mut count = 0usize;
+    for line in buf.split_inclusive('\n') {
+        if end + line.len() > cap {
+            break;
+        }
+        end += line.len();
         count += 1;
     }
-    let bytes = buf.as_bytes();
-    let n = bytes.len().min(outsz.max(0) as usize);
     unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out as *mut u8, n);
-        *out.add(n) = 0;
+        std::ptr::copy_nonoverlapping(buf.as_ptr(), out as *mut u8, end);
+        *out.add(end) = 0;
     }
-    count
+    count.min(c_int::MAX as usize) as c_int
 }
 
 fn ft_c_str(ptr: *const c_char) -> Option<String> {
@@ -958,5 +976,44 @@ mod tests {
         for suffix in ["-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{db}{suffix}"));
         }
+    }
+
+    #[test]
+    fn write_scan_lines_exact_fit_does_not_overrun() {
+        let buf = "a\tb\nc\td\n";
+        let outsz = buf.len() + 1;
+        let mut storage = vec![0x55u8; outsz + 1];
+        storage[outsz] = 0xAA; // canary at out[outsz]
+        let count = write_scan_lines_c(storage.as_mut_ptr() as *mut c_char, outsz as c_int, buf);
+        assert_eq!(count, 2);
+        assert_eq!(&storage[..buf.len()], buf.as_bytes());
+        assert_eq!(storage[buf.len()], 0);
+        assert_eq!(storage[outsz], 0xAA);
+    }
+
+    #[test]
+    fn write_scan_lines_truncates_at_line_boundary() {
+        let buf = "a\tb\nc\td\ne\tf\n";
+        let outsz = 10; // cap = 9, fits two 4-byte lines but not the third
+        let mut storage = vec![0x55u8; outsz + 1];
+        storage[outsz] = 0xAA; // canary at out[outsz]
+        let count = write_scan_lines_c(storage.as_mut_ptr() as *mut c_char, outsz as c_int, buf);
+        assert_eq!(count, 2);
+        assert_eq!(&storage[..8], b"a\tb\nc\td\n");
+        assert_eq!(storage[8], 0);
+        assert_eq!(storage[9], 0x55); // unwritten slot before canary
+        assert_eq!(storage[outsz], 0xAA);
+    }
+
+    #[test]
+    fn write_scan_lines_size_one_writes_only_nul() {
+        let buf = "a\tb\n";
+        let outsz = 1;
+        let mut storage = vec![0x55u8; outsz + 1];
+        storage[outsz] = 0xAA; // canary at out[outsz]
+        let count = write_scan_lines_c(storage.as_mut_ptr() as *mut c_char, outsz as c_int, buf);
+        assert_eq!(count, 0);
+        assert_eq!(storage[0], 0);
+        assert_eq!(storage[outsz], 0xAA);
     }
 }
