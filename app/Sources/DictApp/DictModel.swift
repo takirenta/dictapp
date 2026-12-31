@@ -63,10 +63,19 @@ final class DictModel: ObservableObject {
     @Published var subbookTitles: [String] = []
     @Published var hits: [Hit] = []
     @Published var isSearching = false
+    /// True while `jumpToTerm` is retrying internal query variants, so the UI does
+    /// not treat those internal query changes as a new user navigation.
+    @Published private(set) var isNavigating = false
+    /// Query `jumpToTerm` currently expects while `isNavigating` is true. The UI
+    /// compares this with `query` when navigation ends to detect user input that
+    /// arrived during the jump fallback.
+    private(set) var navigationExpectedQuery: String?
     private var isScanning = false
     @Published var candidates: [Candidate] = []
     @Published var status = ""
     @Published var isIndexing = false
+    /// Full-text builds currently queued/running, keyed by book path.
+    private var ftBuildInFlight: Set<String> = []
     @Published var ftBatchActive = false
     @Published var ftBatchDone = 0
     @Published var ftBatchTotal = 0
@@ -97,9 +106,16 @@ final class DictModel: ObservableObject {
         }
     }
 
+    deinit {
+        searchWork?.cancel()
+    }
+
     private var initialized = false
     private var searchTask: Task<Void, Never>?
+    // Only mutated on the MainActor; `nonisolated` lets `deinit` cancel it.
+    private nonisolated(unsafe) var searchWork: Task<Void, Never>?
     private var jumpFallbackTask: Task<Void, Never>?
+    private var searchCompletionWaiter: (generation: Int, continuation: CheckedContinuation<Bool, Never>)?
     private var backlinkTask: Task<Void, Never>?
     private var backlinkGeneration = 0
     private var lastHits: [Hit] = []
@@ -157,6 +173,7 @@ final class DictModel: ObservableObject {
         hits = newHits
         isSearching = false
         rebuildCandidates()
+        finishSearchWaiter(generation: searchGeneration)
     }
 
     func rebuildCandidates() {
@@ -263,6 +280,8 @@ final class DictModel: ObservableObject {
 
     func scheduleSearch() {
         searchTask?.cancel()
+        searchWork?.cancel()
+        cancelSearchWaiter()
         // Invalidate in-flight searches at input time (not after the debounce),
         // so a result arriving during the debounce window cannot publish.
         searchGeneration &+= 1
@@ -522,12 +541,42 @@ final class DictModel: ObservableObject {
         return out
     }
 
+    /// Suspend until the search for `generation` completes, or a newer search supersedes it.
+    private func awaitSearchCompletion(generation: Int) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            guard self.searchGeneration == generation else {
+                continuation.resume(returning: false)
+                return
+            }
+            cancelSearchWaiter()
+            self.searchCompletionWaiter = (generation, continuation)
+        }
+    }
+
+    private func finishSearchWaiter(generation: Int) {
+        guard let waiter = searchCompletionWaiter, waiter.generation == generation else { return }
+        searchCompletionWaiter = nil
+        waiter.continuation.resume(returning: true)
+    }
+
+    private func cancelSearchWaiter() {
+        guard let waiter = searchCompletionWaiter else { return }
+        searchCompletionWaiter = nil
+        waiter.continuation.resume(returning: false)
+    }
+
+    private func cancelJumpFallback() {
+        jumpFallbackTask?.cancel()
+        jumpFallbackTask = nil
+        cancelSearchWaiter()
+    }
+
     /// Jump to a related term: heading prefix search, never full-text.
     /// Some heading forms concatenate word + reading (e.g. 「○慎莫に負えぬしんまくにおえぬ」);
     /// when nothing is found, retry with trailing kana trimmed, watching `query` so that
     /// any user input aborts the fallback.
     func jumpToTerm(_ term: String) {
-        jumpFallbackTask?.cancel()
+        cancelJumpFallback()
         searchTask?.cancel()
         method = 0
         fullText = false
@@ -536,25 +585,48 @@ final class DictModel: ObservableObject {
         searchNow()
         let variants = Self.kanaTrimVariants(term)
         guard !variants.isEmpty else { return }
+        let firstGeneration = searchGeneration
         jumpFallbackTask = Task { @MainActor [weak self] in
+            guard let self else { return }
             var expected = term
-            try? await Task.sleep(nanoseconds: 700_000_000)
-            guard let self, !Task.isCancelled, self.query == expected, self.hits.isEmpty else { return }
+            if self.isSearching {
+                guard await self.awaitSearchCompletion(generation: firstGeneration) else { return }
+            }
+            guard !Task.isCancelled, self.query == expected, self.hits.isEmpty else { return }
+            self.navigationExpectedQuery = expected
+            self.isNavigating = true
+            defer { self.isNavigating = false }
             for v in variants {
                 guard !Task.isCancelled, self.query == expected, self.hits.isEmpty else { return }
                 expected = v
+                self.navigationExpectedQuery = v
                 self.query = v
+                self.searchTask?.cancel()
                 self.searchNow()
-                try? await Task.sleep(nanoseconds: 350_000_000)
+                let generation = self.searchGeneration
+                if self.isSearching {
+                    guard await self.awaitSearchCompletion(generation: generation) else { return }
+                }
+                guard !Task.isCancelled, self.query == expected else { return }
+                if !self.hits.isEmpty { return }
             }
             guard !Task.isCancelled, self.query == expected, self.hits.isEmpty else { return }
+            self.navigationExpectedQuery = term
             self.query = term
+            self.searchTask?.cancel()
             self.searchNow()
+            let restoreGeneration = self.searchGeneration
+            if self.isSearching {
+                _ = await self.awaitSearchCompletion(generation: restoreGeneration)
+            }
         }
     }
 
     func search() {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        searchWork?.cancel()
+        searchWork = nil
+        cancelSearchWaiter()
         searchGeneration &+= 1
         let gen = searchGeneration
         guard !q.isEmpty else { setHits([]); status = ""; return }
@@ -586,9 +658,13 @@ final class DictModel: ObservableObject {
             let work = Task.detached(priority: .userInitiated) {
                 Self.searchFullText(dbPath: dbPath, query: q, limit: 100, title: title, bookPath: path)
             }
-            Task { @MainActor [weak self] in
-                let result = await work.value
-                guard let self, self.searchGeneration == gen else { return }
+            searchWork = Task { @MainActor [weak self] in
+                let result = await withTaskCancellationHandler {
+                    await work.value
+                } onCancel: {
+                    work.cancel()
+                }
+                guard let self, !Task.isCancelled, self.searchGeneration == gen else { return }
                 self.setHits(result)
                 SearchHistoryStore.shared.setCount(result.count, for: q)
                 let suffix = self.subbookIndex != 0 ? "全文・先頭サブブック" : "全文"
@@ -603,9 +679,13 @@ final class DictModel: ObservableObject {
             let work = Task.detached(priority: .userInitiated) {
                 Self.searchAllBooks(dicts: list, query: q, method: meth)
             }
-            Task { @MainActor [weak self] in
-                let result = await work.value
-                guard let self, self.searchGeneration == gen else { return }
+            searchWork = Task { @MainActor [weak self] in
+                let result = await withTaskCancellationHandler {
+                    await work.value
+                } onCancel: {
+                    work.cancel()
+                }
+                guard let self, !Task.isCancelled, self.searchGeneration == gen else { return }
                 self.setHits(result.hits)
                 SearchHistoryStore.shared.setCount(result.hits.count, for: q)
                 self.status = "\(result.hits.count) 件 / \(result.booksWithHits) 冊 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒"
@@ -626,9 +706,13 @@ final class DictModel: ObservableObject {
             let work = Task.detached(priority: .userInitiated) {
                 Self.searchMDictFile(path: path, query: q, method: meth, limit: 30, title: title)
             }
-            Task { @MainActor [weak self] in
-                let result = await work.value
-                guard let self, self.searchGeneration == gen else { return }
+            searchWork = Task { @MainActor [weak self] in
+                let result = await withTaskCancellationHandler {
+                    await work.value
+                } onCancel: {
+                    work.cancel()
+                }
+                guard let self, !Task.isCancelled, self.searchGeneration == gen else { return }
                 self.setHits(result)
                 SearchHistoryStore.shared.setCount(result.count, for: q)
                 self.status = "\(result.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)"
@@ -640,9 +724,13 @@ final class DictModel: ObservableObject {
             let work = Task.detached(priority: .userInitiated) {
                 UserDict.search(path: path, query: q, method: meth, limit: 30, title: title)
             }
-            Task { @MainActor [weak self] in
-                let result = await work.value
-                guard let self, self.searchGeneration == gen else { return }
+            searchWork = Task { @MainActor [weak self] in
+                let result = await withTaskCancellationHandler {
+                    await work.value
+                } onCancel: {
+                    work.cancel()
+                }
+                guard let self, !Task.isCancelled, self.searchGeneration == gen else { return }
                 self.setHits(result)
                 SearchHistoryStore.shared.setCount(result.count, for: q)
                 self.status = "\(result.count) 件 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒 / \(title)"
@@ -724,9 +812,14 @@ final class DictModel: ObservableObject {
             }
             return Self.mergeFullTextHeadingHits(ft: ftHits, heading: headingHits, budget: 300)
         }
-        Task { @MainActor [weak self] in
-            let result = await work.value
-            guard let self, self.searchGeneration == gen else { return }
+        searchWork?.cancel()
+        searchWork = Task { @MainActor [weak self] in
+            let result = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            guard let self, !Task.isCancelled, self.searchGeneration == gen else { return }
             self.setHits(result.hits)
             SearchHistoryStore.shared.setCount(result.hits.count, for: q)
             self.status = "\(result.hits.count) 件 / \(result.booksWithHits) 冊 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒（全文）"
@@ -765,6 +858,7 @@ final class DictModel: ObservableObject {
         var out: [Hit] = []
         var booksWithHits = 0
         for d in dicts {
+            if Task.isCancelled { break }
             if out.count >= maxTotal { break }
             let dbPath = fullTextIndexURL(for: d.path).path
             let hits = searchFullText(dbPath: dbPath, query: q, limit: perBook, title: d.title, bookPath: d.path)
@@ -869,7 +963,7 @@ final class DictModel: ObservableObject {
 
     /// Build the selected dictionary's full-text index off the main thread.
     func buildFullTextIndex() {
-        guard !isIndexing, let path = selected else { return }
+        guard !isIndexing, let path = selected, !ftBuildInFlight.contains(path) else { return }
         let ext = (path as NSString).pathExtension.lowercased()
         if ext == "mdx" || ext == "usrdict" {
             status = "全文索引は EPWING 辞書のみ"
@@ -886,6 +980,7 @@ final class DictModel: ObservableObject {
             return
         }
         isIndexing = true
+        ftBuildInFlight.insert(path)
         status = "索引を作成中…"
         let dbPath = dbURL.path
         let bookPath = path
@@ -894,7 +989,9 @@ final class DictModel: ObservableObject {
                 Self.buildFullTextIndexSync(bookPath: bookPath, dbPath: dbPath)
             }.value
             guard let self else { return }
+            self.ftBuildInFlight.remove(bookPath)
             self.isIndexing = false
+            guard self.selected == bookPath else { return }
             switch result {
             case .success(let count):
                 self.status = "索引を作成しました: \(count) 項目"
@@ -1095,14 +1192,8 @@ final class DictModel: ObservableObject {
     }
 
     nonisolated static func searchAllBooks(dicts: [DictInfo], query q: String, method: Int32, retryVariants: Bool = true) -> AllSearchResult {
-        let primary = searchAllBooksPass(dicts: dicts, query: q, method: method)
+        let primary = searchAllBooksPass(dicts: dicts, query: q, method: method, retryVariants: retryVariants)
         if !primary.hits.isEmpty { return primary }
-        if retryVariants {
-            for v in queryVariants(q).dropFirst() {
-                let r = searchAllBooksPass(dicts: dicts, query: v, method: method)
-                if !r.hits.isEmpty { return r }
-            }
-        }
         // Last resort for auto mode: FTS heading → kana reading → EPWING lookup.
         if method == 5 {
             let bridge = headingBridgeHits(dicts: dicts, query: q)
@@ -1130,6 +1221,7 @@ final class DictModel: ObservableObject {
         var out: [Hit] = []
         var buf = [CChar](repeating: 0, count: 1 << 16)
         for d in dicts {
+            if Task.isCancelled { break }
             if d.kind != .epwing { continue }
             let dbPath = fullTextIndexURL(for: d.path).path
             guard FileManager.default.fileExists(atPath: dbPath) else { continue }
@@ -1171,16 +1263,22 @@ final class DictModel: ObservableObject {
         return out
     }
 
-    nonisolated private static func searchAllBooksPass(dicts: [DictInfo], query q: String, method: Int32) -> AllSearchResult {
+    nonisolated private static func searchAllBooksPass(dicts: [DictInfo], query q: String, method: Int32, retryVariants: Bool = true) -> AllSearchResult {
         let maxTotal = 600
         let perBook = 60
+        let bookQueries = retryVariants ? Self.queryVariants(q) : [q]
         var out: [Hit] = []
         var booksWithHits = 0
         for d in dicts {
+            if Task.isCancelled { break }
             if out.count >= maxTotal { break }
             if d.kind == .userDict {
                 let limit = min(perBook, maxTotal - out.count)
-                let hits = UserDict.search(path: d.path, query: q, method: method, limit: limit, title: d.title)
+                var hits: [Hit] = []
+                for v in bookQueries {
+                    hits = UserDict.search(path: d.path, query: v, method: method, limit: limit, title: d.title)
+                    if !hits.isEmpty { break }
+                }
                 if !hits.isEmpty {
                     out.append(contentsOf: hits.prefix(maxTotal - out.count))
                     booksWithHits += 1
@@ -1189,7 +1287,11 @@ final class DictModel: ObservableObject {
             }
             if d.kind == .mdict {
                 let limit = min(perBook, maxTotal - out.count)
-                let hits = Self.searchMDictFile(path: d.path, query: q, method: method, limit: Int32(limit), title: d.title)
+                var hits: [Hit] = []
+                for v in bookQueries {
+                    hits = Self.searchMDictFileOnce(path: d.path, query: v, method: method, limit: Int32(limit), title: d.title)
+                    if !hits.isEmpty { break }
+                }
                 if !hits.isEmpty {
                     out.append(contentsOf: hits.prefix(maxTotal - out.count))
                     booksWithHits += 1
@@ -1202,46 +1304,52 @@ final class DictModel: ObservableObject {
                 defer { ebLock.unlock() }
                 guard let h = BookHandleCache.shared.get(d.path) else { continue }
                 let subCount = max(Int(book_subbook_count(h)), 1)
-                for sb in 0..<subCount {
-                    if added >= perBook || out.count >= maxTotal { break }
-                    guard book_select(h, Int32(sb)) == 0 else { continue }
-                    let limit = min(perBook - added, maxTotal - out.count)
-                    guard limit > 0 else { break }
-                    let methods: [Int32] = method == 5 ? Self.autoMethods : [method]
-                    var seenHeads = Set<String>()
-                    let dictTitle: String
-                    if sb == 0 {
-                        dictTitle = d.title
-                    } else {
-                        var sbBuf = [CChar](repeating: 0, count: 512)
-                        let rc = sbBuf.withUnsafeMutableBufferPointer { p in
-                            book_subbook_title(h, Int32(sb), p.baseAddress, Int32(p.count))
+                for (queryIndex, query) in bookQueries.enumerated() {
+                    if Task.isCancelled { break }
+                    if queryIndex > 0 && (added > 0 || out.count >= maxTotal) { break }
+                    for sb in 0..<subCount {
+                        if Task.isCancelled { break }
+                        if added >= perBook || out.count >= maxTotal { break }
+                        guard book_select(h, Int32(sb)) == 0 else { continue }
+                        let limit = min(perBook - added, maxTotal - out.count)
+                        guard limit > 0 else { break }
+                        let methods: [Int32] = method == 5 ? Self.autoMethods : [method]
+                        var seenHeads = Set<String>()
+                        let dictTitle: String
+                        if sb == 0 {
+                            dictTitle = d.title
+                        } else {
+                            var sbBuf = [CChar](repeating: 0, count: 512)
+                            let rc = sbBuf.withUnsafeMutableBufferPointer { p in
+                                book_subbook_title(h, Int32(sb), p.baseAddress, Int32(p.count))
+                            }
+                            let sbTitle = rc == 0 ? String(cString: sbBuf) : ""
+                            dictTitle = sbTitle.isEmpty ? "\(d.title)（サブブック\(sb + 1)）" : "\(d.title)（\(sbTitle)）"
                         }
-                        let sbTitle = rc == 0 ? String(cString: sbBuf) : ""
-                        dictTitle = sbTitle.isEmpty ? "\(d.title)（サブブック\(sb + 1)）" : "\(d.title)（\(sbTitle)）"
-                    }
-                    hitsLoop: for m in methods {
-                        let n = book_search(h, m, q, Int32(limit))
-                        guard n > 0 else { continue }
-                        for i in 0..<Int(n) {
-                            if out.count >= maxTotal || added >= perBook { break hitsLoop }
-                            var hb = [CChar](repeating: 0, count: 2048)
-                            hb.withUnsafeMutableBufferPointer { p in
-                                _ = book_hit_heading(h, Int32(i), p.baseAddress, Int32(p.count))
+                        hitsLoop: for m in methods {
+                            if Task.isCancelled { break hitsLoop }
+                            let n = book_search(h, m, query, Int32(limit))
+                            guard n > 0 else { continue }
+                            for i in 0..<Int(n) {
+                                if Task.isCancelled || out.count >= maxTotal || added >= perBook { break hitsLoop }
+                                var hb = [CChar](repeating: 0, count: 2048)
+                                hb.withUnsafeMutableBufferPointer { p in
+                                    _ = book_hit_heading(h, Int32(i), p.baseAddress, Int32(p.count))
+                                }
+                                var tb = [CChar](repeating: 0, count: 65536)
+                                tb.withUnsafeMutableBufferPointer { p in
+                                    _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
+                                }
+                                let heading = Self.stripGaijiMarkers(String(cString: hb))
+                                if method == 5 && !seenHeads.insert(heading).inserted { continue }
+                                let rawBody = Self.stripLeadingHeading(String(cString: tb), heading: heading)
+                                let body = Self.expandStubBody(rawBody, heading: heading, bookPath: d.path)
+                                out.append(Hit(heading: heading,
+                                               segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: dictTitle), wideGaiji: GaijiMaps.wide(forTitle: dictTitle), cacheKey: dictTitle),
+                                               dictTitle: dictTitle,
+                                               fromBody: m == 4))
+                                added += 1
                             }
-                            var tb = [CChar](repeating: 0, count: 65536)
-                            tb.withUnsafeMutableBufferPointer { p in
-                                _ = book_hit_text(h, Int32(i), p.baseAddress, Int32(p.count))
-                            }
-                            let heading = Self.stripGaijiMarkers(String(cString: hb))
-                            if method == 5 && !seenHeads.insert(heading).inserted { continue }
-                            let rawBody = Self.stripLeadingHeading(String(cString: tb), heading: heading)
-                            let body = Self.expandStubBody(rawBody, heading: heading, bookPath: d.path)
-                            out.append(Hit(heading: heading,
-                                           segments: Self.segments(from: body, book: h, gaiji: GaijiMaps.narrow(forTitle: dictTitle), wideGaiji: GaijiMaps.wide(forTitle: dictTitle), cacheKey: dictTitle),
-                                           dictTitle: dictTitle,
-                                           fromBody: m == 4))
-                            added += 1
                         }
                     }
                 }
