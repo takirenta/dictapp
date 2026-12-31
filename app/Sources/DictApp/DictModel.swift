@@ -250,6 +250,9 @@ final class DictModel: ObservableObject {
 
     func scheduleSearch() {
         searchTask?.cancel()
+        // Invalidate in-flight searches at input time (not after the debounce),
+        // so a result arriving during the debounce window cannot publish.
+        searchGeneration &+= 1
         searchTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 250_000_000)
             guard !Task.isCancelled else { return }

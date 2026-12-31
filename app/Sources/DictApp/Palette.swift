@@ -125,9 +125,11 @@ final class PaletteModel: ObservableObject {
 
     private func scheduleSearch() {
         debounceTask?.cancel()
+        // Invalidate in-flight searches at input time (not after the debounce),
+        // so a result arriving during the debounce window cannot publish.
+        searchGeneration &+= 1
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else {
-            searchGeneration &+= 1
             debounceTask = nil
             candidates = []
             selectedCandidate = 0
@@ -135,6 +137,12 @@ final class PaletteModel: ObservableObject {
             searching = false
             return
         }
+        // Clear stale candidates immediately so Return/preview cannot act on them
+        // while the new search is pending.
+        candidates = []
+        selectedCandidate = 0
+        selectedDict = 0
+        searching = true
         debounceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 250_000_000)
             guard !Task.isCancelled else { return }
@@ -697,7 +705,6 @@ private struct PaletteView: View {
         }
     }
 }
-
 
 
 
