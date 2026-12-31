@@ -111,8 +111,31 @@ enum UserDict {
     static func append(heading: String, body: String) throws {
         let fm = FileManager.default
         try fm.createDirectory(atPath: folderPath, withIntermediateDirectories: true)
-        let file = (folderPath as NSString).appendingPathComponent("mine.usrdict")
-        var text = (try? String(contentsOfFile: file, encoding: .utf8)) ?? "# title: マイ辞書\n"
+        try append(heading: heading, body: body, toFile: minePath)
+    }
+
+    /// Append one entry to an explicit user dictionary file.
+    /// A missing file starts from the default header; an existing file that cannot
+    /// be decoded as UTF-8 throws so the unreadable contents are never overwritten.
+    static func append(heading: String, body: String, toFile file: String) throws {
+        let fm = FileManager.default
+        var text: String
+        if fm.fileExists(atPath: file) {
+            do {
+                text = try String(contentsOfFile: file, encoding: .utf8)
+            } catch {
+                throw NSError(
+                    domain: "DictApp.UserDict",
+                    code: 1,
+                    userInfo: [
+                        NSLocalizedDescriptionKey:
+                            "既存の辞書ファイルを UTF-8 として読み込めませんでした: \(file): \(error.localizedDescription)"
+                    ]
+                )
+            }
+        } else {
+            text = "# title: マイ辞書\n"
+        }
         if !text.hasSuffix("\n") { text += "\n" }
         text += "\n## \(sanitizeHeading(heading))\n\(sanitizeBody(body))\n"
         try text.write(toFile: file, atomically: true, encoding: .utf8)
