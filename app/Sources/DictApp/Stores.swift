@@ -82,8 +82,11 @@ final class FavoritesStore: ObservableObject {
     @Published private(set) var items: [Favorite] = []
 
     private let storageKey = "favorites"
+    private let defaults: UserDefaults
+    private var hasLoadError = false
 
-    init() {
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         load()
     }
 
@@ -113,9 +116,22 @@ final class FavoritesStore: ObservableObject {
     }
 
     private func load() {
-        guard let json = UserDefaults.standard.string(forKey: storageKey),
+        guard let raw = defaults.object(forKey: storageKey) else {
+            items = []
+            return
+        }
+        guard let json = raw as? String,
               let data = json.data(using: .utf8),
               let decoded = try? JSONDecoder().decode([Favorite].self, from: data) else {
+            // Preserve the unreadable snapshot under a separate key before anything can
+            // overwrite the original value, and refuse to persist until it is resolved.
+            hasLoadError = true
+            let backupKey = "favorites.corrupt." + String(Int(Date().timeIntervalSince1970))
+            if let json = raw as? String {
+                defaults.set(json, forKey: backupKey)
+            } else {
+                defaults.set(raw, forKey: backupKey)
+            }
             items = []
             return
         }
@@ -123,9 +139,10 @@ final class FavoritesStore: ObservableObject {
     }
 
     private func save() {
+        guard !hasLoadError else { return }
         if let data = try? JSONEncoder().encode(items),
            let json = String(data: data, encoding: .utf8) {
-            UserDefaults.standard.set(json, forKey: storageKey)
+            defaults.set(json, forKey: storageKey)
         }
     }
 }
