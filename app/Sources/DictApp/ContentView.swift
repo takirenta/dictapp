@@ -30,12 +30,16 @@ private func renderedText(
                 a = AttributedString(str)
             }
             let term = refTerm(str)
-            if !term.isEmpty,
-               let q = term.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-               let url = URL(string: "quirel://term?q=\(q)") {
-                a.link = url
-                a.foregroundColor = highlight ?? base
-                a.underlineStyle = Text.LineStyle.single
+            if !term.isEmpty {
+                var comps = URLComponents()
+                comps.scheme = "quirel"
+                comps.host = "search"
+                comps.queryItems = [URLQueryItem(name: "q", value: term)]
+                if let url = comps.url {
+                    a.link = url
+                    a.foregroundColor = highlight ?? base
+                    a.underlineStyle = Text.LineStyle.single
+                }
             }
             t = t + Text(a)
         case .image(let data):
@@ -1438,14 +1442,8 @@ struct ContentView: View {
            let mi = Int(m), (0...5).contains(mi) {
             model.method = mi
         }
+        openWindow(id: "main")
         model.setQueryAndSearch(q)
         NSApp.activate(ignoringOtherApps: true)
-        if let window = NSApp.mainWindow
-            ?? NSApp.windows.first(where: { $0.isVisible && !($0 is NSPanel) })
-            ?? NSApp.windows.first {
-            if !window.isKeyWindow {
-                window.makeKeyAndOrderFront(nil)
-            }
-        }
     }
 }
