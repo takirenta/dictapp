@@ -31,12 +31,24 @@ struct Candidate: Identifiable {
     var display: String { hits.first.map { NoteWriter.displayHeading($0.heading) } ?? heading }
 }
 
+enum DictionaryKind {
+    case epwing, mdict, userDict
+}
+
 struct DictInfo: Identifiable, Hashable, Sendable {
     let id = UUID()
     let path: String
     let title: String
 
-    var isMDict: Bool { path.hasSuffix(".mdx") }
+    var kind: DictionaryKind {
+        switch (path as NSString).pathExtension.lowercased() {
+        case "mdx": return .mdict
+        case "usrdict": return .userDict
+        default: return .epwing
+        }
+    }
+
+    var isMDict: Bool { kind == .mdict }
 }
 
 struct AllSearchResult: Sendable {

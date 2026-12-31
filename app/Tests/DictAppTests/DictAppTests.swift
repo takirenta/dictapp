@@ -65,6 +65,16 @@ final class DictAppTests: XCTestCase {
         XCTAssertEqual(stem, String(format: "%016llx", DictModel.fnv1a64("/x/y")))
     }
 
+    func testDictionaryKindIsCaseInsensitive() {
+        let mdict = DictInfo(path: "/x/FOO.MDX", title: "FOO")
+        XCTAssertTrue(mdict.isMDict)
+        XCTAssertEqual(mdict.kind, .mdict)
+        XCTAssertEqual(DictInfo(path: "/x/foo.usrdict", title: "foo").kind, .userDict)
+        let epwing = DictInfo(path: "/x/foo.EPWING", title: "foo")
+        XCTAssertFalse(epwing.isMDict)
+        XCTAssertEqual(epwing.kind, .epwing)
+    }
+
     // MARK: - Note templates
 
     func testNoteTemplateExpandsHeadingAndLink() {
@@ -250,6 +260,22 @@ final class DictAppTests: XCTestCase {
         XCTAssertThrowsError(try UserDict.append(heading: "見出し", body: "本文", toFile: fileURL.path))
 
         XCTAssertEqual(try Data(contentsOf: fileURL), before)
+    }
+
+    func testUserDictScanFindsUppercaseExtension() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("UserDictTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let upper = dir.appendingPathComponent("test.USRDICT").path
+        try "# title: Upper\n\n## 見出し\n本文\n".write(toFile: upper, atomically: true, encoding: .utf8)
+        let mixed = dir.appendingPathComponent("mixed.Usrdict").path
+        try "# title: Mixed\n\n## 見出し2\n本文2\n".write(toFile: mixed, atomically: true, encoding: .utf8)
+
+        let found = UserDict.scan(folder: dir.path)
+        XCTAssertEqual(found.map(\.title), ["Mixed", "Upper"])
+        XCTAssertEqual(Set(found.map(\.path)), [mixed, upper])
     }
 
     func testSortHitsForDisplayOrderModes() {

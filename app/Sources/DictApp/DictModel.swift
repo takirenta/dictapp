@@ -268,7 +268,7 @@ final class DictModel: ObservableObject {
         // so backlinks are skipped for such short terms.
         guard trimmed.count >= 3 else { return }
         let dbPaths = dicts
-            .filter { !$0.isMDict }
+            .filter { $0.kind == .epwing }
             .map { Self.fullTextIndexURL(for: $0.path).path }
             .filter { FileManager.default.fileExists(atPath: $0) }
         guard !dbPaths.isEmpty else { return }
@@ -439,7 +439,8 @@ final class DictModel: ObservableObject {
             subbookTitles = []
             return
         }
-        if path.hasSuffix(".mdx") || path.hasSuffix(".usrdict") {
+        let ext = (path as NSString).pathExtension.lowercased()
+        if ext == "mdx" || ext == "usrdict" {
             subbookTitles = []
             subbookIndex = 0
             return
@@ -550,7 +551,8 @@ final class DictModel: ObservableObject {
                 return
             }
             guard let path = selected else { setHits([]); status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
-            if path.hasSuffix(".mdx") {
+            let ext = (path as NSString).pathExtension.lowercased()
+            if ext == "mdx" || ext == "usrdict" {
                 setHits([])
                 status = "全文検索は EPWING 辞書のみ対応です"
                 SearchHistoryStore.shared.setCount(0, for: q)
@@ -596,7 +598,8 @@ final class DictModel: ObservableObject {
         }
         guard let path = selected else { setHits([]); status = ""; SearchHistoryStore.shared.setCount(0, for: q); return }
         let title = dicts.first(where: { $0.path == path })?.title ?? ""
-        if path.hasSuffix(".mdx") {
+        let selectedExt = (path as NSString).pathExtension.lowercased()
+        if selectedExt == "mdx" {
             if fullText {
                 setHits([])
                 status = "全文検索は EPWING 辞書のみ対応です"
@@ -616,7 +619,7 @@ final class DictModel: ObservableObject {
             }
             return
         }
-        if path.hasSuffix(".usrdict") {
+        if selectedExt == "usrdict" {
             let meth = Int32(method)
             let work = Task.detached(priority: .userInitiated) {
                 UserDict.search(path: path, query: q, method: meth, limit: 30, title: title)
@@ -682,12 +685,12 @@ final class DictModel: ObservableObject {
         let gen = searchGeneration
         let t0 = Date()
         let indexed = dicts.filter {
-            !$0.isMDict && FileManager.default.fileExists(atPath: Self.fullTextIndexURL(for: $0.path).path)
+            $0.kind == .epwing && FileManager.default.fileExists(atPath: Self.fullTextIndexURL(for: $0.path).path)
         }
         // MDict and dictionaries without an FTS index still take part via heading search,
         // so turning 全文 on never loses the heading-only hits.
         let headingOnly = dicts.filter { d in
-            d.isMDict || !FileManager.default.fileExists(atPath: Self.fullTextIndexURL(for: d.path).path)
+            d.kind != .epwing || !FileManager.default.fileExists(atPath: Self.fullTextIndexURL(for: d.path).path)
         }
         guard !dicts.isEmpty else {
             setHits([])
@@ -741,7 +744,7 @@ final class DictModel: ObservableObject {
     func buildFullTextIndexesForAll() {
         guard !ftBatchActive, !ftBatchSettling else { return }
         let pending: [(path: String, title: String, dbPath: String)] = dicts
-            .filter { !$0.isMDict }
+            .filter { $0.kind == .epwing }
             .compactMap { d in
                 let url = Self.fullTextIndexURL(for: d.path)
                 guard !FileManager.default.fileExists(atPath: url.path) else { return nil }
@@ -831,7 +834,8 @@ final class DictModel: ObservableObject {
     /// Build the selected dictionary's full-text index off the main thread.
     func buildFullTextIndex() {
         guard !isIndexing, let path = selected else { return }
-        if path.hasSuffix(".mdx") {
+        let ext = (path as NSString).pathExtension.lowercased()
+        if ext == "mdx" || ext == "usrdict" {
             status = "全文索引は EPWING 辞書のみ"
             return
         }
@@ -1090,7 +1094,7 @@ final class DictModel: ObservableObject {
         var out: [Hit] = []
         var buf = [CChar](repeating: 0, count: 1 << 16)
         for d in dicts {
-            if d.path.hasSuffix(".mdx") || d.path.hasSuffix(".usrdict") { continue }
+            if d.kind != .epwing { continue }
             let dbPath = fullTextIndexURL(for: d.path).path
             guard FileManager.default.fileExists(atPath: dbPath) else { continue }
             let n = buf.withUnsafeMutableBufferPointer { p in
@@ -1138,7 +1142,7 @@ final class DictModel: ObservableObject {
         var booksWithHits = 0
         for d in dicts {
             if out.count >= maxTotal { break }
-            if d.path.hasSuffix(".usrdict") {
+            if d.kind == .userDict {
                 let limit = min(perBook, maxTotal - out.count)
                 let hits = UserDict.search(path: d.path, query: q, method: method, limit: limit, title: d.title)
                 if !hits.isEmpty {
@@ -1147,7 +1151,7 @@ final class DictModel: ObservableObject {
                 }
                 continue
             }
-            if d.path.hasSuffix(".mdx") {
+            if d.kind == .mdict {
                 let limit = min(perBook, maxTotal - out.count)
                 let hits = Self.searchMDictFile(path: d.path, query: q, method: method, limit: Int32(limit), title: d.title)
                 if !hits.isEmpty {
