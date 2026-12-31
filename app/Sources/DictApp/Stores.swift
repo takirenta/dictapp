@@ -95,6 +95,7 @@ final class FavoritesStore: ObservableObject {
     }
 
     func toggle(_ fav: Favorite) {
+        guard !hasLoadError else { return }
         if items.contains(where: { $0.id == fav.id }) {
             items.removeAll { $0.id == fav.id }
         } else {
@@ -104,12 +105,14 @@ final class FavoritesStore: ObservableObject {
     }
 
     func remove(id: String) {
+        guard !hasLoadError else { return }
         guard items.contains(where: { $0.id == id }) else { return }
         items.removeAll { $0.id == id }
         save()
     }
 
     func clear() {
+        guard !hasLoadError else { return }
         guard !items.isEmpty else { return }
         items = []
         save()

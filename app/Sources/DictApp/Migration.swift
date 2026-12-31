@@ -53,6 +53,10 @@ enum Migration {
                     succeeded = false
                 }
             }
+        } else {
+            // Without a base directory we cannot prove the old index folder is absent,
+            // so leave the flag unset and retry on the next launch.
+            succeeded = false
         }
 
         if succeeded {
