@@ -166,6 +166,22 @@ final class DictAppTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fileURL), before)
     }
 
+    func testUserDictScanFindsUppercaseExtension() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("UserDictTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let upper = dir.appendingPathComponent("test.USRDICT").path
+        try "# title: Upper\n\n## 見出し\n本文\n".write(toFile: upper, atomically: true, encoding: .utf8)
+        let mixed = dir.appendingPathComponent("mixed.Usrdict").path
+        try "# title: Mixed\n\n## 見出し2\n本文2\n".write(toFile: mixed, atomically: true, encoding: .utf8)
+
+        let found = UserDict.scan(folder: dir.path)
+        XCTAssertEqual(found.map(\.title), ["Mixed", "Upper"])
+        XCTAssertEqual(Set(found.map(\.path)), [mixed, upper])
+    }
+
     func testSortHitsForDisplayOrderModes() {
         let d = UserDefaults.standard
         let savedMode = d.string(forKey: "dictOrder")

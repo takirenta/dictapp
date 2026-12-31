@@ -631,7 +631,7 @@ struct ContentView: View {
                     systemImage: "text.magnifyingglass",
                     palette: p
                 ) {
-                    if let path = model.selected, path.hasSuffix(".mdx") {
+                    if let path = model.selected, (path as NSString).pathExtension.lowercased() == "mdx" {
                         showToast("全文索引は EPWING 辞書のみ")
                     } else {
                         model.buildFullTextIndex()
@@ -1217,7 +1217,7 @@ struct ContentView: View {
                     }
                 } else {
                     PillButton(title: "全文索引を作成して探す", primary: model.method == 0 || model.method == 5, palette: p) {
-                        if let path = model.selected, path.hasSuffix(".mdx") {
+                        if let path = model.selected, (path as NSString).pathExtension.lowercased() == "mdx" {
                             showToast("全文索引は EPWING 辞書のみ")
                         } else {
                             model.buildFullTextIndex()

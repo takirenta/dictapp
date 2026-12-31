@@ -79,7 +79,7 @@ enum UserDict {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: folder) else { return [] }
         var out: [(String, String)] = []
-        for name in names.sorted() where name.hasSuffix("." + fileExtension) {
+        for name in names.sorted() where name.lowercased().hasSuffix("." + fileExtension.lowercased()) {
             let path = (folder as NSString).appendingPathComponent(name)
             guard let loaded = load(path: path), !loaded.entries.isEmpty else { continue }
             out.append((path, loaded.title))
