@@ -105,6 +105,57 @@ final class DictAppTests: XCTestCase {
         XCTAssertEqual(UserDict.sanitizeBody("普通の本文\n2行目"), "普通の本文\n2行目")
     }
 
+    // MARK: - UserDict.append
+
+    func testUserDictAppendCreatesFileWithDefaultHeader() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("UserDictTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let file = dir.appendingPathComponent("mine.usrdict").path
+        try UserDict.append(heading: "見出し", body: "本文", toFile: file)
+
+        let text = try String(contentsOfFile: file, encoding: .utf8)
+        XCTAssertTrue(text.hasPrefix("# title: マイ辞書\n"), text)
+        XCTAssertTrue(text.contains("\n## 見出し\n本文\n"), text)
+    }
+
+    func testUserDictAppendPreservesExistingEntries() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("UserDictTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let file = dir.appendingPathComponent("mine.usrdict").path
+        let existing = "# title: マイ辞書\n\n## 既存\n本文1\n"
+        try existing.write(toFile: file, atomically: true, encoding: .utf8)
+
+        try UserDict.append(heading: "追加", body: "本文2", toFile: file)
+
+        let text = try String(contentsOfFile: file, encoding: .utf8)
+        XCTAssertTrue(text.hasPrefix(existing), text)
+        XCTAssertTrue(text.hasSuffix("\n## 追加\n本文2\n"), text)
+        let loaded = UserDict.load(path: file)
+        XCTAssertEqual(loaded?.entries.map(\.heading), ["既存", "追加"])
+        XCTAssertEqual(loaded?.entries.map(\.body), ["本文1", "本文2"])
+    }
+
+    func testUserDictAppendInvalidUTF8ThrowsAndLeavesFileUntouched() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("UserDictTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let fileURL = dir.appendingPathComponent("mine.usrdict")
+        let before = Data([0xFF, 0xFE, 0x00])
+        try before.write(to: fileURL)
+
+        XCTAssertThrowsError(try UserDict.append(heading: "見出し", body: "本文", toFile: fileURL.path))
+
+        XCTAssertEqual(try Data(contentsOf: fileURL), before)
+    }
+
     func testSortHitsForDisplayOrderModes() {
         let d = UserDefaults.standard
         let savedMode = d.string(forKey: "dictOrder")

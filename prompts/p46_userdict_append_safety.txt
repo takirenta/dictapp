@@ -1,0 +1,41 @@
+# Task: stop `UserDict.append` from wiping an unreadable existing user dictionary (Swift)
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/UserDict.swift` and
+`app/Tests/DictAppTests/DictAppTests.swift`. Do NOT touch other files.
+
+## Context (from an external code review; verified against the source)
+- `UserDict.append(heading:body:)` (UserDict.swift, ~line 111-119) reads the existing file as:
+  ```swift
+  var text = (try? String(contentsOfFile: file, encoding: .utf8)) ?? "# title: マイ辞書\n"
+  ```
+  then appends and rewrites the file with `atomically: true`.
+- If `mine.usrdict` EXISTS but cannot be decoded as UTF-8 (corruption, another encoding, a
+  half-written file from a crash), the read failure is treated exactly like "no file yet" and the
+  file is overwritten with just the default header + the one new entry. The user's whole
+  dictionary is silently lost.
+
+## Requirements
+1. In `append`: distinguish the two cases.
+   - File does not exist → start from the default header `"# title: マイ辞書\n"` (current behaviour).
+   - File exists but the UTF-8 read fails → `throw` an error (e.g. `NSError` with a clear
+     description) and leave the file byte-for-byte untouched.
+   Keep everything else unchanged: folder creation, trailing-newline handling, the existing
+   `sanitizeHeading`/`sanitizeBody` use, atomic write.
+2. Make it testable: `folderPath` is derived from the home directory, so factor the core logic
+   into an internal overload that takes an explicit file path, e.g.
+   `static func append(heading: String, body: String, toFile file: String) throws`, with the
+   existing `append(heading:body:)` delegating to it via `minePath`. No behaviour change for
+   existing callers.
+3. Tests (DictAppTests.swift), using a temporary directory:
+   - appending when the file does not exist creates it with the default header and the entry;
+   - appending to an existing valid file preserves prior entries and adds the new one;
+   - appending when the file contains invalid UTF-8 bytes (e.g. `[0xFF, 0xFE, 0x00]`) throws,
+     and the file's bytes afterwards are exactly the bytes before.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test    # no failures (skips allowed)
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "fix: UserDict.append throws instead of wiping an unreadable mine.usrdict"`.
+Report: diff stat, test output tail, commit hash, deviations.
