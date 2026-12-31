@@ -3,7 +3,7 @@
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
 
-use rusqlite::{params, params_from_iter, types::Value, Connection};
+use rusqlite::{params, params_from_iter, types::Value, Connection, OpenFlags};
 
 pub mod mdict;
 
@@ -246,61 +246,88 @@ fn flush_insert_batch(
     Ok(())
 }
 
+fn ft_remove_db_files(path: &str) {
+    let _ = std::fs::remove_file(path);
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let _ = std::fs::remove_file(format!("{path}{suffix}"));
+    }
+}
+
+fn ft_open_read_only(db_path: &str) -> Result<Connection, String> {
+    Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| format!("open db: {e}"))
+}
+
 /// Build an FTS5 trigram full-text index of a book's selected subbook (subbook 0).
-/// Removes and overwrites `db_path`; returns the number of indexed entries.
+/// Builds into a temporary file in the same directory and atomically replaces
+/// `db_path` on success; on failure the previous `db_path` is left untouched.
+/// Returns the number of indexed entries.
 pub fn ft_build(book_path: &str, db_path: &str) -> Result<usize, String> {
     init()?;
-    match std::fs::remove_file(db_path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("cannot remove {db_path}: {e}")),
-    }
-    for suffix in ["-wal", "-shm"] {
-        let side = format!("{db_path}{suffix}");
-        match std::fs::remove_file(&side) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => {}
+    let tmp_path = format!("{db_path}.tmp.{}", std::process::id());
+    ft_remove_db_files(&tmp_path);
+
+    let built = (|| -> Result<usize, String> {
+        let mut conn = Connection::open(&tmp_path).map_err(|e| format!("open db: {e}"))?;
+        conn.execute_batch(
+            "CREATE VIRTUAL TABLE entries USING fts5(heading, body, tokenize='trigram');
+             CREATE TABLE meta(book TEXT, title TEXT);",
+        )
+        .map_err(|e| format!("create schema: {e}"))?;
+
+        let book = Book::open(book_path)?;
+        book.select(0)?;
+        let title = book.subbooks().into_iter().next().unwrap_or_default();
+
+        let tx = conn.transaction().map_err(|e| format!("begin: {e}"))?;
+        tx.execute(
+            "INSERT INTO meta(book, title) VALUES (?1, ?2)",
+            params![book_path, title],
+        )
+        .map_err(|e| format!("insert meta: {e}"))?;
+
+        let mut batch: Vec<(String, String)> = Vec::with_capacity(1000);
+        let mut total = 0usize;
+        book.foreach_entry(|heading, body| {
+            batch.push((heading.to_string(), body.to_string()));
+            total += 1;
+            if batch.len() >= 1000 {
+                flush_insert_batch(&tx, &mut batch)?;
+            }
+            Ok(())
+        })?;
+        flush_insert_batch(&tx, &mut batch)?;
+        tx.commit().map_err(|e| format!("commit: {e}"))?;
+        drop(conn);
+        for suffix in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{tmp_path}{suffix}"));
+        }
+        Ok(total)
+    })();
+
+    match built {
+        Ok(total) => {
+            if let Err(e) = std::fs::rename(&tmp_path, db_path) {
+                ft_remove_db_files(&tmp_path);
+                return Err(format!("replace db: {e}"));
+            }
+            // Drop any stale sidecars belonging to the replaced db.
+            for suffix in ["-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{db_path}{suffix}"));
+            }
+            Ok(total)
+        }
+        Err(e) => {
+            ft_remove_db_files(&tmp_path);
+            Err(e)
         }
     }
-
-    let mut conn = Connection::open(db_path).map_err(|e| format!("open db: {e}"))?;
-    conn.execute_batch(
-        "CREATE VIRTUAL TABLE entries USING fts5(heading, body, tokenize='trigram');
-         CREATE TABLE meta(book TEXT, title TEXT);",
-    )
-    .map_err(|e| format!("create schema: {e}"))?;
-
-    let book = Book::open(book_path)?;
-    book.select(0)?;
-    let title = book.subbooks().into_iter().next().unwrap_or_default();
-
-    let tx = conn.transaction().map_err(|e| format!("begin: {e}"))?;
-    tx.execute(
-        "INSERT INTO meta(book, title) VALUES (?1, ?2)",
-        params![book_path, title],
-    )
-    .map_err(|e| format!("insert meta: {e}"))?;
-
-    let mut batch: Vec<(String, String)> = Vec::with_capacity(1000);
-    let mut total = 0usize;
-    book.foreach_entry(|heading, body| {
-        batch.push((heading.to_string(), body.to_string()));
-        total += 1;
-        if batch.len() >= 1000 {
-            flush_insert_batch(&tx, &mut batch)?;
-        }
-        Ok(())
-    })?;
-    flush_insert_batch(&tx, &mut batch)?;
-    tx.commit().map_err(|e| format!("commit: {e}"))?;
-    Ok(total)
 }
 
 /// Search the index. Queries of >= 3 chars use FTS5 MATCH (quoted phrase) ordered
 /// by rank; shorter queries fall back to a body LIKE substring scan.
 pub fn ft_search(db_path: &str, query: &str, limit: i32) -> Result<Vec<(String, String)>, String> {
-    let conn = Connection::open(db_path).map_err(|e| format!("open db: {e}"))?;
+    let conn = ft_open_read_only(db_path)?;
     let mut out = Vec::new();
     if query.chars().count() >= 3 {
         let escaped = query.replace('"', "\"\"");
@@ -341,7 +368,7 @@ pub fn ft_search(db_path: &str, query: &str, limit: i32) -> Result<Vec<(String, 
 
 /// Heading-only FTS lookup (trigram phrase on the `heading` column, LIKE for short queries).
 pub fn ft_heading_search(db_path: &str, query: &str, limit: i32) -> Result<Vec<String>, String> {
-    let conn = Connection::open(db_path).map_err(|e| format!("open db: {e}"))?;
+    let conn = ft_open_read_only(db_path)?;
     let mut out = Vec::new();
     if query.chars().count() >= 3 {
         let escaped = query.replace('"', "\"\"");
@@ -498,7 +525,7 @@ pub fn ft_backlinks(db_path: &str, term: &str, limit: i32) -> Result<Vec<String>
     if limit <= 0 {
         return Ok(Vec::new());
     }
-    let conn = Connection::open(db_path).map_err(|e| format!("open db: {e}"))?;
+    let conn = ft_open_read_only(db_path)?;
     let cap = ((limit as i64) * 30).max(300);
     let mut rows: Vec<(String, String)> = Vec::new();
     if term.chars().count() >= 3 {
@@ -626,7 +653,7 @@ pub extern "C" fn ft_marker_segment_c(
     let (Some(db), Some(marker)) = (ft_c_str(db_path), ft_c_str(marker)) else {
         return -1;
     };
-    let Ok(conn) = Connection::open(&db) else {
+    let Ok(conn) = ft_open_read_only(&db) else {
         return -1;
     };
     let like = format!("%{marker}%");
@@ -1025,5 +1052,76 @@ mod tests {
         assert_eq!(count, 0);
         assert_eq!(storage[0], 0);
         assert_eq!(storage[outsz], 0xAA);
+    }
+
+    fn temp_db_path(tag: &str) -> String {
+        let mut path = std::env::temp_dir();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        path.push(format!(
+            "dictcore_{tag}_{}_{}.sqlite",
+            std::process::id(),
+            nanos
+        ));
+        path.to_string_lossy().to_string()
+    }
+
+    #[test]
+    fn read_paths_error_on_missing_db_without_creating_it() {
+        let db = temp_db_path("missing");
+        assert!(ft_search(&db, "テスト", 10).is_err());
+        assert!(ft_heading_search(&db, "テスト", 10).is_err());
+        assert!(ft_backlinks(&db, "テスト", 10).is_err());
+        assert!(!std::path::Path::new(&db).exists());
+
+        let c_db = CString::new(db.clone()).unwrap();
+        let c_marker = CString::new("◇見出し").unwrap();
+        let mut out = vec![0u8; 64];
+        let rc = ft_marker_segment_c(
+            c_db.as_ptr(),
+            c_marker.as_ptr(),
+            out.as_mut_ptr() as *mut c_char,
+            out.len() as c_int,
+        );
+        assert_eq!(rc, -1);
+        assert!(!std::path::Path::new(&db).exists());
+    }
+
+    #[test]
+    fn failed_build_keeps_existing_db_unchanged() {
+        let db = temp_db_path("replace");
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE VIRTUAL TABLE entries USING fts5(heading, body, tokenize='trigram');
+                 CREATE TABLE meta(book TEXT, title TEXT);",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO entries(heading, body) VALUES (?1, ?2)",
+                params!["既存見出し", "既存の本文テスト"],
+            )
+            .unwrap();
+        }
+        let before = std::fs::read(&db).unwrap();
+        let missing_book = temp_db_path("nonexistent_book");
+        let res = ft_build(&missing_book, &db);
+        assert!(res.is_err());
+        assert_eq!(std::fs::read(&db).unwrap(), before);
+        let tmp = format!("{db}.tmp.{}", std::process::id());
+        assert!(!std::path::Path::new(&tmp).exists());
+        for suffix in ["-wal", "-shm", "-journal"] {
+            assert!(!std::path::Path::new(&format!("{tmp}{suffix}")).exists());
+        }
+        let hits = ft_search(&db, "テスト", 10).unwrap();
+        assert_eq!(
+            hits,
+            vec![("既存見出し".to_string(), "既存の本文テスト".to_string())]
+        );
+        let headings = ft_heading_search(&db, "見出し", 10).unwrap();
+        assert_eq!(headings, vec!["既存見出し".to_string()]);
+        let _ = std::fs::remove_file(&db);
     }
 }
