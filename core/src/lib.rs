@@ -331,6 +331,22 @@ pub fn ft_build(book_path: &str, db_path: &str) -> Result<usize, String> {
     }
 }
 
+/// Escape SQL LIKE wildcards (`\`, `%`, `_`) so the value matches literally
+/// when used with `ESCAPE '\'`.
+fn like_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// Search the index. Queries of >= 3 chars use FTS5 MATCH (quoted phrase) ordered
 /// by rank; shorter queries fall back to a body LIKE substring scan.
 pub fn ft_search(db_path: &str, query: &str, limit: i32) -> Result<Vec<(String, String)>, String> {
@@ -354,14 +370,16 @@ pub fn ft_search(db_path: &str, query: &str, limit: i32) -> Result<Vec<(String, 
             out.push(row.map_err(|e| format!("row: {e}"))?);
         }
     } else {
+        let escaped = like_escape(query);
         let mut stmt = conn
             .prepare(
                 "SELECT heading, body FROM entries
-                 WHERE heading LIKE '%'||?1||'%' OR body LIKE '%'||?1||'%' LIMIT ?2",
+                 WHERE heading LIKE '%'||?1||'%' ESCAPE '\\'
+                    OR body LIKE '%'||?1||'%' ESCAPE '\\' LIMIT ?2",
             )
             .map_err(|e| format!("prepare: {e}"))?;
         let rows = stmt
-            .query_map(params![query, limit], |row| {
+            .query_map(params![escaped, limit], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })
             .map_err(|e| format!("query: {e}"))?;
@@ -390,11 +408,15 @@ pub fn ft_heading_search(db_path: &str, query: &str, limit: i32) -> Result<Vec<S
             out.push(row.map_err(|e| format!("row: {e}"))?);
         }
     } else {
+        let escaped = like_escape(query);
         let mut stmt = conn
-            .prepare("SELECT heading FROM entries WHERE heading LIKE '%'||?1||'%' LIMIT ?2")
+            .prepare(
+                "SELECT heading FROM entries
+                 WHERE heading LIKE '%'||?1||'%' ESCAPE '\\' LIMIT ?2",
+            )
             .map_err(|e| format!("prepare: {e}"))?;
         let rows = stmt
-            .query_map(params![query, limit], |row| row.get::<_, String>(0))
+            .query_map(params![escaped, limit], |row| row.get::<_, String>(0))
             .map_err(|e| format!("query: {e}"))?;
         for row in rows {
             out.push(row.map_err(|e| format!("row: {e}"))?);
@@ -553,14 +575,15 @@ pub fn ft_backlinks(db_path: &str, term: &str, limit: i32) -> Result<Vec<String>
             rows.push(row.map_err(|e| format!("row: {e}"))?);
         }
     } else {
+        let escaped = like_escape(term);
         let mut stmt = conn
             .prepare(
                 "SELECT heading, body FROM entries
-                 WHERE body LIKE '%'||?1||'%' LIMIT ?2",
+                 WHERE body LIKE '%'||?1||'%' ESCAPE '\\' LIMIT ?2",
             )
             .map_err(|e| format!("prepare: {e}"))?;
         let mapped = stmt
-            .query_map(params![term, cap], |row| {
+            .query_map(params![escaped, cap], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })
             .map_err(|e| format!("query: {e}"))?;
@@ -663,8 +686,10 @@ pub extern "C" fn ft_marker_segment_c(
     let Ok(conn) = ft_open_read_only(&db) else {
         return -1;
     };
-    let like = format!("%{marker}%");
-    let Ok(mut stmt) = conn.prepare("SELECT body FROM entries WHERE body LIKE ?1 LIMIT 60") else {
+    let like = format!("%{}%", like_escape(&marker));
+    let Ok(mut stmt) =
+        conn.prepare("SELECT body FROM entries WHERE body LIKE ?1 ESCAPE '\\' LIMIT 60")
+    else {
         return -1;
     };
     let Ok(rows) = stmt.query_map(params![like], |row| row.get::<_, String>(0)) else {
@@ -1130,5 +1155,59 @@ mod tests {
         let headings = ft_heading_search(&db, "見出し", 10).unwrap();
         assert_eq!(headings, vec!["既存見出し".to_string()]);
         let _ = std::fs::remove_file(&db);
+    }
+
+    #[test]
+    fn like_escape_treats_wildcards_literally() {
+        assert_eq!(like_escape("100%"), "100\\%");
+        assert_eq!(like_escape("a_b\\c"), "a\\_b\\\\c");
+
+        let db = temp_db_path("like_escape");
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE VIRTUAL TABLE entries USING fts5(heading, body, tokenize='trigram');
+                 CREATE TABLE meta(book TEXT, title TEXT);",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO entries(heading, body) VALUES (?1, ?2)",
+                params!["100%の見出し", "本文に100%を含む"],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO entries(heading, body) VALUES (?1, ?2)",
+                params!["100x00の見出し", "本文に100x00を含む"],
+            )
+            .unwrap();
+        }
+        let hits = ft_search(&db, "100%", 10).unwrap();
+        assert_eq!(
+            hits,
+            vec![("100%の見出し".to_string(), "本文に100%を含む".to_string())]
+        );
+        let decoy = ft_search(&db, "100x00", 10).unwrap();
+        assert_eq!(
+            decoy,
+            vec![("100x00の見出し".to_string(), "本文に100x00を含む".to_string())]
+        );
+        let headings = ft_heading_search(&db, "100%", 10).unwrap();
+        assert_eq!(headings, vec!["100%の見出し".to_string()]);
+        // Short queries take the LIKE scan; `%` and `_` must match literally.
+        let short = ft_search(&db, "0%", 10).unwrap();
+        assert_eq!(
+            short,
+            vec![("100%の見出し".to_string(), "本文に100%を含む".to_string())]
+        );
+        assert!(ft_search(&db, "0_", 10).unwrap().is_empty());
+        assert_eq!(
+            ft_heading_search(&db, "%の", 10).unwrap(),
+            vec!["100%の見出し".to_string()]
+        );
+        assert!(ft_heading_search(&db, "_の", 10).unwrap().is_empty());
+        let _ = std::fs::remove_file(&db);
+        for suffix in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{db}{suffix}"));
+        }
     }
 }
