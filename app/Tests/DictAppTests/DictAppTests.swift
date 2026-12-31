@@ -127,6 +127,44 @@ final class DictAppTests: XCTestCase {
         }
     }
 
+    func testConcurrentSavesToSameFileKeepBothSections() throws {
+        let heading = "並行保存"
+        let hits = [
+            Hit(heading: heading, segments: [.text("Xの本文")], dictTitle: "辞典X"),
+            Hit(heading: heading, segments: [.text("Yの本文")], dictTitle: "辞典Y"),
+        ]
+
+        for iteration in 0..<20 {
+            let folder = notesFolder.appendingPathComponent("concurrent-\(iteration)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+            let group = DispatchGroup()
+            let errorLock = NSLock()
+            var errors: [Error] = []
+            for hit in hits {
+                group.enter()
+                DispatchQueue.global().async {
+                    let result = NoteWriter.save(hit: hit, to: folder, template: NoteTemplate.default)
+                    if case .failure(let error) = result {
+                        errorLock.lock()
+                        errors.append(error)
+                        errorLock.unlock()
+                    }
+                    group.leave()
+                }
+            }
+            XCTAssertEqual(group.wait(timeout: .now() + 10), .success, "Saves timed out")
+            XCTAssertTrue(errors.isEmpty, "Save failed: \(errors)")
+
+            let url = folder.appendingPathComponent(NoteWriter.sanitizedFileName(for: heading) + ".md")
+            let text = try String(contentsOf: url, encoding: .utf8)
+            XCTAssertTrue(text.contains("## 辞典X"), text)
+            XCTAssertTrue(text.contains("## 辞典Y"), text)
+            XCTAssertTrue(text.contains("Xの本文"), text)
+            XCTAssertTrue(text.contains("Yの本文"), text)
+        }
+    }
+
     func testSaveHeadinglessTemplateTwiceSucceeds() throws {
         let template = """
         ---

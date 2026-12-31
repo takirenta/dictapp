@@ -76,6 +76,21 @@ enum NoteWriterError: Error, Equatable {
 }
 
 enum NoteWriter {
+    private static let pathLocksGuard = NSLock()
+    private static var pathLocks: [String: NSLock] = [:]
+
+    private static func lock(for url: URL) -> NSLock {
+        let key = url.standardizedFileURL.path
+        pathLocksGuard.lock()
+        defer { pathLocksGuard.unlock() }
+        if let existing = pathLocks[key] {
+            return existing
+        }
+        let lock = NSLock()
+        pathLocks[key] = lock
+        return lock
+    }
+
     private static let bracketPairs: [(Character, Character)] = [
         ("【", "】"), ("［", "］"), ("[", "]"), ("（", "）"), ("(", ")"),
         ("〔", "〕"), ("《", "》"), ("〈", "〉"), ("＜", "＞"), ("<", ">"),
@@ -335,6 +350,9 @@ enum NoteWriter {
     static func save(hit: Hit, to folder: URL, template: String) -> Result<URL, Error> {
         let fileName = sanitizedFileName(for: hit.heading) + ".md"
         let url = folder.appendingPathComponent(fileName)
+        let fileLock = lock(for: url)
+        fileLock.lock()
+        defer { fileLock.unlock() }
         do {
             let fm = FileManager.default
             if fm.fileExists(atPath: url.path) {
