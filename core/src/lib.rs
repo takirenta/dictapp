@@ -566,6 +566,19 @@ fn ft_first_bracket_content(s: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
+/// True when `body` contains a `[[R:...]]` reference matching `term`.
+fn ft_backlink_matches(term: &str, body: &str) -> bool {
+    for inner in ft_r_spans(body) {
+        let cleaned = ft_clean_ref_text(inner);
+        if cleaned.contains(term)
+            || ft_first_bracket_content(&cleaned).map(|x| x == term).unwrap_or(false)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Find headwords whose body contains a `[[R:...]]` reference to `term`.
 /// Long terms (>= 3 chars) use the FTS5 index for candidate rows; shorter
 /// terms use a body LIKE scan. Returns deduplicated headings in row order.
@@ -574,62 +587,88 @@ pub fn ft_backlinks(db_path: &str, term: &str, limit: i32) -> Result<Vec<String>
         return Ok(Vec::new());
     }
     let conn = ft_open_read_only(db_path)?;
-    let cap = ((limit as i64) * 30).max(300);
-    let mut rows: Vec<(String, String)> = Vec::new();
+    let page_size = ((limit as i64) * 30).max(300);
+    // ponytail: cap total candidate rows scanned at limit * 100 so body-only
+    // matches cannot force an unbounded walk through the whole index.
+    let max_scanned = (limit as i64) * 100;
+    let limit = limit as usize;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let mut scanned: i64 = 0;
+    let mut offset: i64 = 0;
+
     if term.chars().count() >= 3 {
         let escaped = term.replace('"', "\"\"");
         let match_expr = format!("\"{escaped}\"");
         let mut stmt = conn
             .prepare(
                 "SELECT heading, body FROM entries
-                 WHERE entries MATCH ?1 LIMIT ?2",
+                 WHERE entries MATCH ?1 LIMIT ?2 OFFSET ?3",
             )
             .map_err(|e| format!("prepare: {e}"))?;
-        let mapped = stmt
-            .query_map(params![match_expr, cap], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(|e| format!("query: {e}"))?;
-        for row in mapped {
-            rows.push(row.map_err(|e| format!("row: {e}"))?);
+        while out.len() < limit && scanned < max_scanned {
+            let mut page_count = 0usize;
+            {
+                let mapped = stmt
+                    .query_map(params![match_expr, page_size, offset], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
+                    .map_err(|e| format!("query: {e}"))?;
+                for row in mapped {
+                    let (heading, body) = row.map_err(|e| format!("row: {e}"))?;
+                    page_count += 1;
+                    scanned += 1;
+                    if ft_backlink_matches(term, &body) && seen.insert(heading.clone()) {
+                        out.push(heading);
+                        if out.len() >= limit {
+                            break;
+                        }
+                    }
+                    if scanned >= max_scanned {
+                        break;
+                    }
+                }
+            }
+            if page_count < page_size as usize {
+                break;
+            }
+            offset += page_size;
         }
     } else {
         let escaped = like_escape(term);
         let mut stmt = conn
             .prepare(
                 "SELECT heading, body FROM entries
-                 WHERE body LIKE '%'||?1||'%' ESCAPE '\\' LIMIT ?2",
+                 WHERE body LIKE '%'||?1||'%' ESCAPE '\\' LIMIT ?2 OFFSET ?3",
             )
             .map_err(|e| format!("prepare: {e}"))?;
-        let mapped = stmt
-            .query_map(params![escaped, cap], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(|e| format!("query: {e}"))?;
-        for row in mapped {
-            rows.push(row.map_err(|e| format!("row: {e}"))?);
-        }
-    }
-
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    let limit = limit as usize;
-    for (heading, body) in rows {
-        let mut hit = false;
-        for inner in ft_r_spans(&body) {
-            let cleaned = ft_clean_ref_text(inner);
-            if cleaned.contains(term)
-                || ft_first_bracket_content(&cleaned).map(|x| x == term).unwrap_or(false)
+        while out.len() < limit && scanned < max_scanned {
+            let mut page_count = 0usize;
             {
-                hit = true;
+                let mapped = stmt
+                    .query_map(params![escaped, page_size, offset], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
+                    .map_err(|e| format!("query: {e}"))?;
+                for row in mapped {
+                    let (heading, body) = row.map_err(|e| format!("row: {e}"))?;
+                    page_count += 1;
+                    scanned += 1;
+                    if ft_backlink_matches(term, &body) && seen.insert(heading.clone()) {
+                        out.push(heading);
+                        if out.len() >= limit {
+                            break;
+                        }
+                    }
+                    if scanned >= max_scanned {
+                        break;
+                    }
+                }
+            }
+            if page_count < page_size as usize {
                 break;
             }
-        }
-        if hit && seen.insert(heading.clone()) {
-            out.push(heading);
-            if out.len() >= limit {
-                break;
-            }
+            offset += page_size;
         }
     }
     Ok(out)
@@ -1040,6 +1079,16 @@ mod tests {
                  CREATE TABLE meta(book TEXT, title TEXT);",
             )
             .unwrap();
+            // Fill more than one page (page size is at least 300) with rows that
+            // match the FTS query only in the body, pushing the real reference
+            // into a later page of candidates.
+            for i in 0..350 {
+                conn.execute(
+                    "INSERT INTO entries(heading, body) VALUES (?1, ?2)",
+                    params![format!("ダミー{i}"), "…民主主義についての本文のみ…"],
+                )
+                .unwrap();
+            }
             let rows = [
                 ("直接民主主義", "…[[R:みんしゅ‐しゅぎ【民主主義】]]…"),
                 ("アテネ", "…[[R:[[G:1:46677]]みん‐しゅ【民主】]]…"),
