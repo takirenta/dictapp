@@ -430,7 +430,8 @@ pub fn open_dictionary(path: &str) -> Result<MdxDictionary, String> {
 
 /// Search an already-opened dictionary.
 ///
-/// `method`: 0 = prefix, 1 = suffix (case-insensitive linear scan), 2 = exact.
+/// `method`: 0 = prefix, 1 = suffix (case-insensitive linear scan), 2 = exact,
+/// 3 = headword contains, 4 = body contains, 5 = auto union.
 /// Returns `(headword, plain_text)` pairs with each body capped at ~1200 chars.
 pub fn search_in<R: Read, I: Lookup>(
     dictionary: &Mdx<R, I>,
@@ -476,11 +477,33 @@ pub fn search_in<R: Read, I: Lookup>(
             }
         }
         2 => {
-            let articles = dictionary
-                .lookup(query)
-                .map_err(|e| format!("exact lookup failed: {e}"))?;
-            for article in articles.into_iter().take(max_results) {
-                results.push((query.to_string(), cap_chars(html_to_text(&article), 1200)));
+            let ids = dictionary.index().exact(query);
+            if ids.is_empty() {
+                // No index ids available: fall back to resolved articles with
+                // the query string as the heading.
+                let articles = dictionary
+                    .lookup(query)
+                    .map_err(|e| format!("exact lookup failed: {e}"))?;
+                for article in articles.into_iter().take(max_results) {
+                    results.push((
+                        query.to_string(),
+                        cap_chars(html_to_text(&article), 1200),
+                    ));
+                }
+            } else {
+                let reader = dictionary.reader();
+                for &id in ids.iter().take(max_results) {
+                    let body = reader
+                        .text(id)
+                        .map(|raw| html_to_text(&raw))
+                        .unwrap_or_default();
+                    let heading = reader
+                        .entries()
+                        .get(id)
+                        .map(|entry| entry.headword.clone())
+                        .unwrap_or_else(|| query.to_string());
+                    results.push((heading, cap_chars(body, 1200)));
+                }
             }
         }
         3 => {
@@ -496,6 +519,23 @@ pub fn search_in<R: Read, I: Lookup>(
                         .text(id)
                         .map(|raw| html_to_text(&raw))
                         .unwrap_or_default();
+                    results.push((entry.headword.clone(), cap_chars(body, 1200)));
+                }
+            }
+        }
+        4 => {
+            // keyword/body contains: linear scan over entry bodies, headword-independent
+            let reader = dictionary.reader();
+            let needle = query.to_lowercase();
+            for (id, entry) in reader.entries().iter().enumerate() {
+                if results.len() >= max_results {
+                    break;
+                }
+                let body = reader
+                    .text(id)
+                    .map(|raw| html_to_text(&raw))
+                    .unwrap_or_default();
+                if body.to_lowercase().contains(&needle) {
                     results.push((entry.headword.clone(), cap_chars(body, 1200)));
                 }
             }
@@ -655,6 +695,163 @@ pub fn list_titles(root: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn adler32(data: &[u8]) -> u32 {
+        let mut a = 1u32;
+        let mut b = 0u32;
+        for &byte in data {
+            a = (a + u32::from(byte)) % 65521;
+            b = (b + a) % 65521;
+        }
+        (b << 16) | a
+    }
+
+    fn raw_block(data: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(8 + data.len());
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(&adler32(data).to_be_bytes());
+        bytes.extend_from_slice(data);
+        bytes
+    }
+
+    /// Build a tiny uncompressed MDX v2.0 fixture from `(headword, html)` pairs.
+    fn tiny_mdx(entries: &[(&str, &str)]) -> MdxDictionary {
+        assert!(!entries.is_empty());
+        let xml = r#"<Dictionary GeneratedByEngineVersion="2.0" Encoding="UTF-8" Encrypted="0" Title="Fixture" />"#;
+        let header: Vec<u8> = xml.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let mut data = Vec::new();
+        data.extend_from_slice(&(header.len() as u32).to_be_bytes());
+        data.extend_from_slice(&header);
+        data.extend_from_slice(&adler32(&header).to_le_bytes());
+
+        let key_header = data.len();
+        let mut keys = Vec::new();
+        let mut records = Vec::new();
+        for (headword, body) in entries {
+            let offset = records.len() as u64;
+            keys.extend_from_slice(&offset.to_be_bytes());
+            keys.extend_from_slice(headword.as_bytes());
+            keys.push(0);
+            records.extend_from_slice(body.as_bytes());
+            records.push(0);
+        }
+        let key_block = raw_block(&keys);
+        let mut key_info = Vec::new();
+        key_info.extend_from_slice(&(entries.len() as u64).to_be_bytes());
+        for word in [entries[0].0, entries[entries.len() - 1].0] {
+            key_info.extend_from_slice(&(word.len() as u16).to_be_bytes());
+            key_info.extend_from_slice(word.as_bytes());
+            key_info.push(0);
+        }
+        key_info.extend_from_slice(&(key_block.len() as u64).to_be_bytes());
+        key_info.extend_from_slice(&(keys.len() as u64).to_be_bytes());
+        let encoded_info = raw_block(&key_info);
+        for value in [
+            1u64,
+            entries.len() as u64,
+            key_info.len() as u64,
+            encoded_info.len() as u64,
+            key_block.len() as u64,
+        ] {
+            data.extend_from_slice(&value.to_be_bytes());
+        }
+        data.extend_from_slice(&adler32(&data[key_header..]).to_be_bytes());
+        data.extend_from_slice(&encoded_info);
+        data.extend_from_slice(&key_block);
+
+        let record_block = raw_block(&records);
+        let mut directory = Vec::new();
+        directory.extend_from_slice(&(record_block.len() as u64).to_be_bytes());
+        directory.extend_from_slice(&(records.len() as u64).to_be_bytes());
+        for value in [
+            1u64,
+            entries.len() as u64,
+            directory.len() as u64,
+            record_block.len() as u64,
+        ] {
+            data.extend_from_slice(&value.to_be_bytes());
+        }
+        data.extend_from_slice(&directory);
+        data.extend_from_slice(&record_block);
+        Mdx::parse(data, "fixture").expect("parse tiny mdx fixture")
+    }
+
+    #[test]
+    fn search_method_4_matches_entry_bodies_case_insensitively() {
+        let dict = tiny_mdx(&[
+            ("Apple", "<p>A red fruit with a Hidden KEYWORD.</p>"),
+            ("KeywordHeadwordOnly", "<p>Nothing relevant here.</p>"),
+            ("本文", "<p>本文にキーワードがある</p>"),
+            ("Another", "<p>keyword appears again</p>"),
+        ]);
+        let hits = search_in(&dict, "keyword", 4, 10).unwrap();
+        assert_eq!(
+            hits.iter().map(|(h, _)| h.as_str()).collect::<Vec<_>>(),
+            vec!["Apple", "Another"]
+        );
+        assert!(hits[0].1.contains("Hidden KEYWORD"));
+
+        let limited = search_in(&dict, "keyword", 4, 1).unwrap();
+        assert_eq!(limited.len(), 1);
+        assert_eq!(limited[0].0, "Apple");
+
+        let jp = search_in(&dict, "キーワード", 4, 10).unwrap();
+        assert_eq!(jp.len(), 1);
+        assert_eq!(jp[0].0, "本文");
+
+        let none = search_in(&dict, "missing-token", 4, 10).unwrap();
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn search_method_2_reports_stored_headword() {
+        let dict = tiny_mdx(&[
+            ("Apple", "<p>A fruit.</p>"),
+            ("Café", "<p>A cafe.</p>"),
+        ]);
+        let hits = search_in(&dict, "apple", 2, 10).unwrap();
+        assert_eq!(hits, vec![("Apple".to_string(), "A fruit.".to_string())]);
+
+        let hits = search_in(&dict, "CAFÉ", 2, 10).unwrap();
+        assert_eq!(hits, vec![("Café".to_string(), "A cafe.".to_string())]);
+
+        let miss = search_in(&dict, "banana", 2, 10).unwrap();
+        assert!(miss.is_empty());
+    }
+
+    #[test]
+    fn search_method_2_resolves_headwords_from_index_ids_despite_dedupe() {
+        // `Apple2` and `APPLE2` both fold to the same exact index key and have
+        // byte-identical bodies, so `lookup` dedupes them into one article.
+        // Method 2 must still report each index id's own stored headword.
+        let dict = tiny_mdx(&[
+            ("Apple1", "<p>Unique apple1 body.</p>"),
+            ("Apple2", "<p>Shared identical visible text.</p>"),
+            ("APPLE2", "<p>Shared identical visible text.</p>"),
+        ]);
+        let hits = search_in(&dict, "apple2", 2, 10).unwrap();
+        assert_eq!(
+            hits,
+            vec![
+                (
+                    "Apple2".to_string(),
+                    "Shared identical visible text.".to_string()
+                ),
+                (
+                    "APPLE2".to_string(),
+                    "Shared identical visible text.".to_string()
+                ),
+            ]
+        );
+        let hits = search_in(&dict, "apple1", 2, 10).unwrap();
+        assert_eq!(
+            hits,
+            vec![(
+                "Apple1".to_string(),
+                "Unique apple1 body.".to_string()
+            )]
+        );
+    }
 
     #[test]
     fn html_to_text_basic() {
