@@ -114,6 +114,17 @@ final class DictAppTests: XCTestCase {
         // No kana-only bracket group → unchanged fallback (empty when no 【).
         XCTAssertEqual(reading("語源"), "")
         XCTAssertEqual(reading("語彙【ごい】"), "ごい")
+    // MARK: - Favorite id collisions
+
+    func testFavoriteIDIsCollisionFreeAndStable() {
+        let first = Favorite(heading: "c", dict: "a|b", body: "", added: Date())
+        let second = Favorite(heading: "b|c", dict: "a", body: "", added: Date())
+        XCTAssertNotEqual(first.id, second.id)
+
+        let a = Favorite(heading: "y", dict: "x", body: "", added: Date(timeIntervalSince1970: 0))
+        let b = Favorite(heading: "y", dict: "x", body: "other", added: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(a.id, b.id)
+        XCTAssertEqual(a.id, Favorite(heading: "y", dict: "x", body: "other", added: Date()).id)
     }
 
     // MARK: - Note filename collisions
