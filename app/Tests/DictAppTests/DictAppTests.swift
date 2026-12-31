@@ -489,4 +489,110 @@ final class DictAppTests: XCTestCase {
         // because dedupe is keyed by dictionary title as well as normalized heading.
         XCTAssertEqual(result.booksWithHits, 2)
     }
+
+    // MARK: - Persistence safety
+
+    @MainActor
+    func testCorruptFavoritesAreBackedUpAndNotOverwritten() {
+        let suiteName = "FavoritesStoreTests-\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            return XCTFail("Could not create test defaults suite")
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let corrupt = "[{\"heading\":\"broken\""
+        defaults.set(corrupt, forKey: "favorites")
+
+        let store = FavoritesStore(defaults: defaults)
+        XCTAssertTrue(store.items.isEmpty)
+
+        let favorite = Favorite(heading: "見出し", dict: "辞典", body: "本文", added: Date())
+        store.toggle(favorite)
+
+        // The original corrupt payload must remain untouched.
+        XCTAssertEqual(defaults.string(forKey: "favorites"), corrupt)
+
+        // A backup of the corrupt snapshot must exist under a separate key.
+        let all = defaults.dictionaryRepresentation()
+        let backupKeys = all.keys.filter { $0.hasPrefix("favorites.corrupt.") }
+        XCTAssertFalse(backupKeys.isEmpty, "Expected corrupt favorites backup key")
+        XCTAssertTrue(backupKeys.contains { all[$0] as? String == corrupt },
+                      "Backup did not preserve the corrupt JSON: \(backupKeys)")
+    }
+
+    func testMigrationMovesOldFolderAndSetsFlag() throws {
+        let suiteName = "MigrationTests-\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            return XCTFail("Could not create test defaults suite")
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MigrationTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let oldDir = base.appendingPathComponent("DictApp", isDirectory: true)
+        try FileManager.default.createDirectory(at: oldDir, withIntermediateDirectories: true)
+        try "index".write(to: oldDir.appendingPathComponent("data.sqlite"), atomically: true, encoding: .utf8)
+
+        Migration.runIfNeeded(
+            defaults: defaults,
+            baseDirectory: base,
+            oldDomainName: "MigrationTests.old-\(UUID().uuidString)"
+        )
+
+        let newDir = base.appendingPathComponent("Quirel", isDirectory: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldDir.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: newDir.path))
+        XCTAssertTrue(defaults.bool(forKey: "didMigrateFromDictApp"))
+    }
+
+    func testMigrationLeavesFlagFalseWhenDestinationOccupied() throws {
+        let suiteName = "MigrationTests-\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            return XCTFail("Could not create test defaults suite")
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MigrationTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let oldDir = base.appendingPathComponent("DictApp", isDirectory: true)
+        let newDir = base.appendingPathComponent("Quirel", isDirectory: true)
+        try FileManager.default.createDirectory(at: oldDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: newDir, withIntermediateDirectories: true)
+
+        Migration.runIfNeeded(
+            defaults: defaults,
+            baseDirectory: base,
+            oldDomainName: "MigrationTests.old-\(UUID().uuidString)"
+        )
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: oldDir.path))
+        XCTAssertFalse(defaults.bool(forKey: "didMigrateFromDictApp"))
+    }
+
+    func testMigrationSetsFlagWhenNothingToMigrate() throws {
+        let suiteName = "MigrationTests-\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            return XCTFail("Could not create test defaults suite")
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MigrationTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        Migration.runIfNeeded(
+            defaults: defaults,
+            baseDirectory: base,
+            oldDomainName: "MigrationTests.old-\(UUID().uuidString)"
+        )
+
+        XCTAssertTrue(defaults.bool(forKey: "didMigrateFromDictApp"))
+    }
 }
