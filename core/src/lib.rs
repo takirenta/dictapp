@@ -46,6 +46,53 @@ pub struct Book {
     h: *mut c_void,
 }
 
+const ENTRY_STOP_ERR: c_int = 1;
+const ENTRY_STOP_PANIC: c_int = 2;
+
+struct EntryCtx<'a> {
+    f: &'a mut dyn FnMut(&str, &str) -> Result<(), String>,
+    err: Option<String>,
+}
+
+fn panic_payload_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else {
+        "<non-string panic>".to_string()
+    }
+}
+
+unsafe extern "C" fn entry_trampoline(
+    ctx: *mut c_void,
+    heading: *const c_char,
+    text: *const c_char,
+) -> c_int {
+    let ctx = &mut *(ctx as *mut EntryCtx<'_>);
+    let h = if heading.is_null() {
+        String::new()
+    } else {
+        CStr::from_ptr(heading).to_string_lossy().into_owned()
+    };
+    let t = if text.is_null() {
+        String::new()
+    } else {
+        CStr::from_ptr(text).to_string_lossy().into_owned()
+    };
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (ctx.f)(&h, &t))) {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => {
+            ctx.err = Some(e);
+            ENTRY_STOP_ERR
+        }
+        Err(payload) => {
+            ctx.err = Some(panic_payload_message(payload));
+            ENTRY_STOP_PANIC
+        }
+    }
+}
+
 impl Book {
     pub fn open(path: &str) -> Result<Book, String> {
         let c = CString::new(path).map_err(|_| "bad path".to_string())?;
@@ -112,40 +159,12 @@ impl Book {
     where
         F: FnMut(&str, &str) -> Result<(), String>,
     {
-        struct Ctx<'a> {
-            f: &'a mut dyn FnMut(&str, &str) -> Result<(), String>,
-            err: Option<String>,
-        }
-        unsafe extern "C" fn trampoline(
-            ctx: *mut c_void,
-            heading: *const c_char,
-            text: *const c_char,
-        ) -> c_int {
-            let ctx = &mut *(ctx as *mut Ctx);
-            let h = if heading.is_null() {
-                String::new()
-            } else {
-                CStr::from_ptr(heading).to_string_lossy().into_owned()
-            };
-            let t = if text.is_null() {
-                String::new()
-            } else {
-                CStr::from_ptr(text).to_string_lossy().into_owned()
-            };
-            match (ctx.f)(&h, &t) {
-                Ok(()) => 0,
-                Err(e) => {
-                    ctx.err = Some(e);
-                    1
-                }
-            }
-        }
-        let mut ctx = Ctx { f: &mut f, err: None };
+        let mut ctx = EntryCtx { f: &mut f, err: None };
         let rc = unsafe {
             ffi::book_foreach_entry(
                 self.h,
-                Some(trampoline),
-                &mut ctx as *mut Ctx as *mut c_void,
+                Some(entry_trampoline),
+                &mut ctx as *mut EntryCtx<'_> as *mut c_void,
             )
         };
         if let Some(e) = ctx.err {
@@ -1209,5 +1228,25 @@ mod tests {
         for suffix in ["-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{db}{suffix}"));
         }
+    }
+
+    #[test]
+    fn entry_callback_panic_is_contained() {
+        let mut f = |_h: &str, _t: &str| -> Result<(), String> {
+            panic!("callback exploded");
+        };
+        let mut ctx = EntryCtx { f: &mut f, err: None };
+        let heading = CString::new("heading").unwrap();
+        let text = CString::new("body").unwrap();
+        let rc = unsafe {
+            entry_trampoline(
+                &mut ctx as *mut EntryCtx<'_> as *mut c_void,
+                heading.as_ptr(),
+                text.as_ptr(),
+            )
+        };
+        assert_eq!(rc, ENTRY_STOP_PANIC);
+        assert_ne!(rc, ENTRY_STOP_ERR);
+        assert!(ctx.err.as_deref().unwrap().contains("callback exploded"));
     }
 }
