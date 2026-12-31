@@ -362,19 +362,12 @@ int book_foreach_entry(void *vh, eb_entry_cb cb, void *ctx) {
             break;
         }
 
-        if (eb_seek_text(&h->book, &tp) != EB_SUCCESS) {
-            failed = 1;
-            break;
-        }
-        if (eb_read_text(&h->book, NULL, &h->hookset, NULL,
+        if (eb_seek_text(&h->book, &tp) == EB_SUCCESS &&
+            eb_read_text(&h->book, NULL, &h->hookset, NULL,
                          t_in_sz, traw, &tlen) != EB_SUCCESS) {
-            failed = 1;
-            break;
+            tlen = 0;
         }
-        if (tlen < 0) {
-            failed = 1;
-            break;
-        }
+        if (tlen < 0) tlen = 0;
 
         convert_using(cd, hraw, (size_t)hlen, hout, h_out_sz);
         convert_using(cd, traw, (size_t)tlen, tout, t_out_sz);
