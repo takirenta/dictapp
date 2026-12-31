@@ -338,6 +338,29 @@ final class DictAppTests: XCTestCase {
         XCTAssertEqual(byTitle, byTitle.sorted())
     }
 
+    func testSortHitsForDisplayTitleSortsScrambledHits() {
+        let d = UserDefaults.standard
+        let savedMode = d.string(forKey: "dictOrder")
+        defer {
+            if let m = savedMode { d.set(m, forKey: "dictOrder") } else { d.removeObject(forKey: "dictOrder") }
+        }
+        d.set("title", forKey: "dictOrder")
+        let titles = ["ろ辞典", "あ辞典", "は辞典", "い辞典"]
+        let hits = titles.map { Hit(heading: "x", segments: [.text($0)], dictTitle: $0) }
+        XCTAssertEqual(
+            DictModel.sortHitsForDisplay(hits, selectedTitle: nil).map(\.dictTitle),
+            titles.sorted()
+        )
+    }
+
+    func testMatchRankBodyOnlyExactLosesToHeadingPrefix() {
+        XCTAssertEqual(DictModel.matchRank(heading: "民主", query: "民主", fromBody: true), 3)
+        XCTAssertEqual(DictModel.matchRank(heading: "民主主義", query: "民主", fromBody: false), 1)
+        XCTAssertEqual(DictModel.matchRank(heading: "民主", query: "民主", fromBody: false), 0)
+        XCTAssertEqual(DictModel.matchRank(heading: "主義民主", query: "民主", fromBody: false), 2)
+        XCTAssertEqual(DictModel.matchRank(heading: "その他", query: "民主", fromBody: false), 3)
+    }
+
     func testGaijiTablesJSONCoversEncyclopediaMacron() throws {
         // Bundled EBMac-derived gaiji tables must map the 世界大百科 E1 code to ē (dēmokratia).
         let url = URL(fileURLWithPath: #filePath)

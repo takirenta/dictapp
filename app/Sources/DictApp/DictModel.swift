@@ -175,15 +175,17 @@ final class DictModel: ObservableObject {
         case .standard:
             // Relevance first: exact heading > heading prefix > heading contains > body-only hits
             // (条件検索 hits such as 類語辞典の分類番号 can never outrank a real heading match).
-            func matchRank(_ h: String) -> Int {
-                if h == trimmed { return 0 }
-                if h.hasPrefix(trimmed) { return 1 }
-                if h.contains(trimmed) { return 2 }
-                return 3
-            }
             let sorted = indexed.sorted { lhs, rhs in
-                let lr = matchRank(lhs.candidate.heading)
-                let rr = matchRank(rhs.candidate.heading)
+                // A group may mix body-only and heading hits; rank it by its BEST (minimum)
+                // rank so a real heading match in the group is not hidden. All-body groups
+                // naturally get 3 from every hit.
+                func groupRank(_ candidate: Candidate) -> Int {
+                    candidate.hits.map {
+                        Self.matchRank(heading: candidate.heading, query: trimmed, fromBody: $0.fromBody)
+                    }.min() ?? 3
+                }
+                let lr = groupRank(lhs.candidate)
+                let rr = groupRank(rhs.candidate)
                 if lr != rr { return lr < rr }
                 if lhs.candidate.heading != rhs.candidate.heading {
                     return lhs.candidate.heading < rhs.candidate.heading
@@ -201,9 +203,20 @@ final class DictModel: ObservableObject {
                 return lhs.index < rhs.index
             }
             candidates = sorted.map { entry in
-                Candidate(heading: entry.candidate.heading, hits: entry.candidate.hits)
+                Candidate(heading: entry.candidate.heading,
+                          hits: sortedHits(entry.candidate.hits))
             }
         }
+    }
+
+    /// Rank a heading match for candidate ordering. Body-only hits (条件検索/body matches)
+    /// always rank lowest (3) regardless of the heading text.
+    nonisolated static func matchRank(heading: String, query: String, fromBody: Bool) -> Int {
+        if fromBody { return 3 }
+        if heading == query { return 0 }
+        if heading.hasPrefix(query) { return 1 }
+        if heading.contains(query) { return 2 }
+        return 3
     }
 
     /// Display order of dictionary blocks inside a candidate (shared with the palette).
