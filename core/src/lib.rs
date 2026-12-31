@@ -75,13 +75,23 @@ impl Book {
     }
 
     /// method: 0=word(前方), 1=endword(後方), 2=exactword(完全)
-    pub fn search(&self, method: i32, word: &str, max: i32) -> Result<Vec<Hit>, String> {
+    ///
+    /// Hits borrow the book, so they cannot outlive it:
+    ///
+    /// ```compile_fail
+    /// let hit = {
+    ///     let book = dictcore::Book::open("somebook").unwrap();
+    ///     book.search(0, "word", 1).unwrap().remove(0)
+    /// }; // `book` is dropped here while `hit` still borrows it
+    /// let _ = hit.heading();
+    /// ```
+    pub fn search(&self, method: i32, word: &str, max: i32) -> Result<Vec<Hit<'_>>, String> {
         let c = CString::new(word).map_err(|_| "bad word".to_string())?;
         let n = unsafe { ffi::book_search(self.h, method, c.as_ptr(), max) };
         if n < 0 {
             return Err(format!("search failed: {n}"));
         }
-        Ok((0..n).map(|i| Hit { book: self as *const Book, idx: i }).collect())
+        Ok((0..n).map(|i| Hit { book: self, idx: i }).collect())
     }
 
     fn hit_heading(&self, i: i32) -> String {
@@ -194,14 +204,14 @@ impl Book {
     }
 }
 
-pub struct Hit {
-    book: *const Book,
+pub struct Hit<'a> {
+    book: &'a Book,
     idx: i32,
 }
 
-impl Hit {
-    pub fn heading(&self) -> String { unsafe { (*self.book).hit_heading(self.idx) } }
-    pub fn text(&self) -> String { unsafe { (*self.book).hit_text(self.idx) } }
+impl Hit<'_> {
+    pub fn heading(&self) -> String { self.book.hit_heading(self.idx) }
+    pub fn text(&self) -> String { self.book.hit_text(self.idx) }
 }
 
 impl Drop for Book {
