@@ -95,6 +95,51 @@ final class DictAppTests: XCTestCase {
             NoteWriter.sanitizedFileName(for: "A/B"),
             NoteWriter.sanitizedFileName(for: "A:B")
         )
+        XCTAssertNotEqual(
+            NoteWriter.sanitizedFileName(for: "A/B"),
+            NoteWriter.sanitizedFileName(for: "AB")
+        )
+    }
+
+    func testSaveSameHeadingTwiceSucceeds() {
+        let hit = Hit(heading: "再保存", segments: [.text("本文")], dictTitle: "辞典X")
+
+        let first = NoteWriter.save(hit: hit, to: notesFolder, template: NoteTemplate.default)
+        let second = NoteWriter.save(hit: hit, to: notesFolder, template: NoteTemplate.default)
+
+        guard case .success = first else {
+            XCTFail("First save failed: \(first)")
+            return
+        }
+        guard case .success = second else {
+            XCTFail("Second save failed: \(second)")
+            return
+        }
+    }
+
+    func testSaveHeadinglessTemplateTwiceSucceeds() throws {
+        let template = """
+        ---
+        tags: [辞書]
+        ---
+
+        ## {{辞書}}
+
+        {{引用}}
+        """
+        let hit = Hit(heading: "見出しなし", segments: [.text("本文")], dictTitle: "辞典X")
+
+        let first = NoteWriter.save(hit: hit, to: notesFolder, template: template)
+        let second = NoteWriter.save(hit: hit, to: notesFolder, template: template)
+
+        guard case .success = first else {
+            XCTFail("First save failed: \(first)")
+            return
+        }
+        guard case .success = second else {
+            XCTFail("Second save failed: \(second)")
+            return
+        }
     }
 
     func testSaveRejectsDifferentHeadingWithCollidingFileName() throws {

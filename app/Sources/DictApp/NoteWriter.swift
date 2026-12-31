@@ -327,7 +327,7 @@ enum NoteWriter {
 
     private static func headingsMatch(_ a: String, _ b: String) -> Bool {
         func canonical(_ s: String) -> String {
-            String(s.lowercased().filter { !$0.isWhitespace })
+            String(normalizedHeading(s).lowercased().filter { !$0.isWhitespace })
         }
         return canonical(a) == canonical(b)
     }
@@ -341,9 +341,9 @@ enum NoteWriter {
                 let existing = try String(contentsOf: url, encoding: .utf8)
                 let expected = normalizedHeading(hit.heading)
                 let existingHeading = storedHeading(in: existing)
-                guard let existingHeading, headingsMatch(existingHeading, expected) else {
+                if let existingHeading, !headingsMatch(existingHeading, expected) {
                     return .failure(NoteWriterError.headingMismatch(
-                        existing: existingHeading ?? "",
+                        existing: existingHeading,
                         expected: expected
                     ))
                 }
