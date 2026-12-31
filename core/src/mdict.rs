@@ -478,17 +478,32 @@ pub fn search_in<R: Read, I: Lookup>(
         }
         2 => {
             let ids = dictionary.index().exact(query);
-            let articles = dictionary
-                .lookup(query)
-                .map_err(|e| format!("exact lookup failed: {e}"))?;
-            let reader = dictionary.reader();
-            for (i, article) in articles.into_iter().take(max_results).enumerate() {
-                let heading = ids
-                    .get(i)
-                    .and_then(|&id| reader.entries().get(id))
-                    .map(|entry| entry.headword.clone())
-                    .unwrap_or_else(|| query.to_string());
-                results.push((heading, cap_chars(html_to_text(&article), 1200)));
+            if ids.is_empty() {
+                // No index ids available: fall back to resolved articles with
+                // the query string as the heading.
+                let articles = dictionary
+                    .lookup(query)
+                    .map_err(|e| format!("exact lookup failed: {e}"))?;
+                for article in articles.into_iter().take(max_results) {
+                    results.push((
+                        query.to_string(),
+                        cap_chars(html_to_text(&article), 1200),
+                    ));
+                }
+            } else {
+                let reader = dictionary.reader();
+                for &id in ids.iter().take(max_results) {
+                    let body = reader
+                        .text(id)
+                        .map(|raw| html_to_text(&raw))
+                        .unwrap_or_default();
+                    let heading = reader
+                        .entries()
+                        .get(id)
+                        .map(|entry| entry.headword.clone())
+                        .unwrap_or_else(|| query.to_string());
+                    results.push((heading, cap_chars(body, 1200)));
+                }
             }
         }
         3 => {
@@ -802,6 +817,40 @@ mod tests {
 
         let miss = search_in(&dict, "banana", 2, 10).unwrap();
         assert!(miss.is_empty());
+    }
+
+    #[test]
+    fn search_method_2_resolves_headwords_from_index_ids_despite_dedupe() {
+        // `Apple2` and `APPLE2` both fold to the same exact index key and have
+        // byte-identical bodies, so `lookup` dedupes them into one article.
+        // Method 2 must still report each index id's own stored headword.
+        let dict = tiny_mdx(&[
+            ("Apple1", "<p>Unique apple1 body.</p>"),
+            ("Apple2", "<p>Shared identical visible text.</p>"),
+            ("APPLE2", "<p>Shared identical visible text.</p>"),
+        ]);
+        let hits = search_in(&dict, "apple2", 2, 10).unwrap();
+        assert_eq!(
+            hits,
+            vec![
+                (
+                    "Apple2".to_string(),
+                    "Shared identical visible text.".to_string()
+                ),
+                (
+                    "APPLE2".to_string(),
+                    "Shared identical visible text.".to_string()
+                ),
+            ]
+        );
+        let hits = search_in(&dict, "apple1", 2, 10).unwrap();
+        assert_eq!(
+            hits,
+            vec![(
+                "Apple1".to_string(),
+                "Unique apple1 body.".to_string()
+            )]
+        );
     }
 
     #[test]
