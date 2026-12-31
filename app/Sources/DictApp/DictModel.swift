@@ -67,6 +67,8 @@ final class DictModel: ObservableObject {
     @Published var candidates: [Candidate] = []
     @Published var status = ""
     @Published var isIndexing = false
+    /// Full-text builds currently queued/running, keyed by book path.
+    private var ftBuildInFlight: Set<String> = []
     @Published var ftBatchActive = false
     @Published var ftBatchDone = 0
     @Published var ftBatchTotal = 0
@@ -869,7 +871,7 @@ final class DictModel: ObservableObject {
 
     /// Build the selected dictionary's full-text index off the main thread.
     func buildFullTextIndex() {
-        guard !isIndexing, let path = selected else { return }
+        guard !isIndexing, let path = selected, !ftBuildInFlight.contains(path) else { return }
         let ext = (path as NSString).pathExtension.lowercased()
         if ext == "mdx" || ext == "usrdict" {
             status = "全文索引は EPWING 辞書のみ"
@@ -886,6 +888,7 @@ final class DictModel: ObservableObject {
             return
         }
         isIndexing = true
+        ftBuildInFlight.insert(path)
         status = "索引を作成中…"
         let dbPath = dbURL.path
         let bookPath = path
@@ -894,7 +897,9 @@ final class DictModel: ObservableObject {
                 Self.buildFullTextIndexSync(bookPath: bookPath, dbPath: dbPath)
             }.value
             guard let self else { return }
+            self.ftBuildInFlight.remove(bookPath)
             self.isIndexing = false
+            guard self.selected == bookPath else { return }
             switch result {
             case .success(let count):
                 self.status = "索引を作成しました: \(count) 項目"
