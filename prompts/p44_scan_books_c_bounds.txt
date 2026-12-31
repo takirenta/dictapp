@@ -1,0 +1,43 @@
+# Task: fix the out-of-bounds write and missing NULL checks in `scan_books_c` (Rust core)
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `core/src/lib.rs` (and `core/API.md` only if it
+documents scan_books_c's buffer contract differently). Do NOT touch other files.
+
+## Context (from an external code review; verified against the source)
+- `scan_books_c` (core/src/lib.rs, ~line 641-658) writes scan results into a caller buffer:
+  ```rust
+  let n = bytes.len().min(outsz.max(0) as usize);
+  unsafe {
+      std::ptr::copy_nonoverlapping(bytes.as_ptr(), out as *mut u8, n);
+      *out.add(n) = 0;
+  }
+  ```
+  When the result fills the buffer exactly (`bytes.len() >= outsz`), `n == outsz` and the NUL is
+  written one byte PAST the caller's buffer. Every other `*_c` writer in this file caps payload at
+  `outsz - 1` (see `ft_write_c_string`, ~line 672-686, and `mdict_write_lines`, ~line 800-817);
+  this function is the only one that breaks the convention.
+- It also dereferences `root` via `CStr::from_ptr(root)` directly instead of the NULL-checking
+  helper `ft_c_str` (~line 660), and never checks `out` for NULL.
+
+## Requirements
+1. `scan_books_c`: return -1 without writing anything when `root` is NULL/invalid, `out` is NULL,
+   or `outsz <= 0`. Parse `root` through `ft_c_str`.
+2. Never write at or beyond `out + outsz`. Payload capacity is `outsz - 1`; always NUL-terminate
+   when `outsz >= 1`. Truncate on a LINE boundary (only complete "path\ttitle\n" lines), matching
+   the style of the other writers in this file. Return value stays "number of books written".
+3. Factor the buffer-writing into a small private helper (e.g. `write_scan_lines_c(out, outsz, &buf) -> c_int`)
+   used by `scan_books_c`, so the boundary logic is unit-testable without a real EPWING book.
+4. Rust unit tests for the helper (in lib.rs under `#[cfg(test)]`):
+   - buffer exactly fits payload + NUL → all bytes written, NUL at `outsz - 1`, canary byte placed
+     at `out[outsz]` is UNCHANGED;
+   - payload longer than capacity → truncated at a line boundary, NUL-terminated, canary unchanged;
+   - `outsz == 1` → only the NUL is written; count reflects lines actually written (0).
+   Allocate test buffers with one extra byte as the canary and assert it survives every case.
+
+## Verify
+```
+cd core && cargo test --release 2>&1 | tail -8
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # ABI unchanged, still compiles
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "core: fix scan_books_c out-of-bounds NUL write and NULL checks"`.
+Report: diff stat, test output tail, commit hash, deviations.
