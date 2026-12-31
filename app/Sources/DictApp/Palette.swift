@@ -106,7 +106,6 @@ final class PaletteModel: ObservableObject {
     @Published var searching = false
     @Published var focusTick = 0
 
-    private static var cachedDicts: [DictInfo]?
     private var debounceTask: Task<Void, Never>?
     private var searchGeneration = 0
 
@@ -151,31 +150,13 @@ final class PaletteModel: ObservableObject {
     }
 
     private static func loadDictsIfNeeded() -> [DictInfo] {
-        // Prefer the app's configured dictionary list (Settings → 辞書, MDict included).
-        let shared = DictModel.shared.dicts
-        if !shared.isEmpty { return shared }
-        if let cached = cachedDicts { return cached }
-        DictModel.ebLock.lock()
-        defer { DictModel.ebLock.unlock() }
-        _ = dict_init()
-        let root = ("~/Dictionaries/epwing" as NSString).expandingTildeInPath
-        var buf = [CChar](repeating: 0, count: 1 << 20)
-        let n = buf.withUnsafeMutableBufferPointer { p in
-            scan_books_c(root, p.baseAddress, Int32(p.count))
+        // Share the main app's canonical catalog (EPWING + MDict + UserDict, deduped).
+        // Populate it with the same scan the app runs on launch if it is still empty;
+        // once populated every later search short-circuits on the non-empty array.
+        if DictModel.shared.dicts.isEmpty {
+            DictModel.shared.scan()
         }
-        var out: [DictInfo] = []
-        if n >= 0 {
-            let text = String(cString: buf)
-            for line in text.split(separator: "\n") {
-                let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
-                if parts.count == 2 {
-                    out.append(DictInfo(path: parts[0], title: parts[1]))
-                }
-            }
-        }
-        out.sort { $0.title < $1.title }
-        cachedDicts = out
-        return out
+        return DictModel.shared.dicts
     }
 
     private func search() {
@@ -705,6 +686,5 @@ private struct PaletteView: View {
         }
     }
 }
-
 
 
