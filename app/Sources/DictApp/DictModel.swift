@@ -73,6 +73,12 @@ final class DictModel: ObservableObject {
     @Published var ftBatchCurrent = ""
     @Published var ftBatchSummary = ""
     private var ftBatchProgress: FTBatchProgress?
+    /// Generation of the current/latest full-text batch. A polling task may only
+    /// write batch state while its generation is still the current one.
+    private var ftBatchGeneration = 0
+    /// True from cancel until the cancelled batch's polling task observes finished.
+    /// Blocks starting a new batch while the old builder is still draining.
+    private var ftBatchSettling = false
     @Published var folders: [String] = []
     @Published var mdictFolders: [String] = []
     @Published var backlinks: [Backlink] = []
@@ -733,7 +739,7 @@ final class DictModel: ObservableObject {
 
     /// Build full-text indexes for every EPWING dictionary that doesn't have one yet.
     func buildFullTextIndexesForAll() {
-        guard !ftBatchActive else { return }
+        guard !ftBatchActive, !ftBatchSettling else { return }
         let pending: [(path: String, title: String, dbPath: String)] = dicts
             .filter { !$0.isMDict }
             .compactMap { d in
@@ -761,6 +767,9 @@ final class DictModel: ObservableObject {
             ftBatchSummary = "失敗: \(error.localizedDescription)"
             return
         }
+        ftBatchGeneration &+= 1
+        let generation = ftBatchGeneration
+        ftBatchSettling = false
         ftBatchActive = true
         status = "全文索引を作成中…"
         let progress = FTBatchProgress()
@@ -783,17 +792,20 @@ final class DictModel: ObservableObject {
             }
             progress.finish(built: built, failures: failures, stopped: stopped)
         }
+        let gen = generation
         Task { @MainActor [weak self] in
             while true {
+                guard let self, self.ftBatchGeneration == gen else { return }
                 let snap = progress.snapshot
-                self?.ftBatchDone = snap.done
-                self?.ftBatchCurrent = snap.current
+                self.ftBatchDone = snap.done
+                self.ftBatchCurrent = snap.current
                 if snap.finished { break }
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
             let snap = progress.snapshot
-            guard let self else { return }
+            guard let self, self.ftBatchGeneration == gen else { return }
             self.ftBatchActive = false
+            self.ftBatchSettling = false
             self.ftBatchCurrent = ""
             self.ftBatchProgress = nil
             if snap.stopped {
@@ -810,8 +822,10 @@ final class DictModel: ObservableObject {
     }
 
     func cancelFullTextBatch() {
-        ftBatchProgress?.cancel()
-        ftBatchActive = false
+        guard ftBatchActive, let progress = ftBatchProgress else { return }
+        progress.cancel()
+        ftBatchSettling = true
+        status = "全文索引を作成: 中止しています…"
     }
 
     /// Build the selected dictionary's full-text index off the main thread.
