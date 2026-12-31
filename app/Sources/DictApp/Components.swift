@@ -514,6 +514,7 @@ final class KeyMonitorNSView: NSView {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [weak self] event in
             guard let self else { return event }
+            guard let eventWindow = event.window, eventWindow === self.window else { return event }
             if event.type == .scrollWheel {
                 return self.onScroll?(event) == true ? nil : event
             }
