@@ -4,7 +4,6 @@ import Carbon
 import ApplicationServices
 import Foundation
 import Combine
-import CEBP
 
 enum SelectionReader {
     static var isTrusted: Bool { AXIsProcessTrusted() }
@@ -108,6 +107,7 @@ final class PaletteModel: ObservableObject {
 
     private var debounceTask: Task<Void, Never>?
     private var searchGeneration = 0
+    private static var catalogLoadAttempted = false
 
     private init() {}
 
@@ -153,7 +153,13 @@ final class PaletteModel: ObservableObject {
         // Share the main app's canonical catalog (EPWING + MDict + UserDict, deduped).
         // Populate it with the same scan the app runs on launch if it is still empty;
         // once populated every later search short-circuits on the non-empty array.
-        if DictModel.shared.dicts.isEmpty {
+        // The scan only runs once per session even when the catalog stays empty,
+        // so an empty catalog does not trigger a rescan on every search keystroke.
+        if !DictModel.shared.dicts.isEmpty {
+            return DictModel.shared.dicts
+        }
+        if !catalogLoadAttempted {
+            catalogLoadAttempted = true
             DictModel.shared.scan()
         }
         return DictModel.shared.dicts
@@ -686,5 +692,4 @@ private struct PaletteView: View {
         }
     }
 }
-
 
