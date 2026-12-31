@@ -1,0 +1,51 @@
+# Task: fix the full-text batch cancel race in DictModel (stale polling task corrupts new batch)
+
+Repo (worktree root = cwd): dictapp. Edit ONLY `app/Sources/DictApp/DictModel.swift`
+(tests in `app/Tests/DictAppTests/DictAppTests.swift` only if you can test the mechanism
+without real dictionaries). Do NOT touch other files.
+
+## Context (from an external code review; verified against the source)
+- `buildFullTextIndexesForAll()` (~line 736-810) starts a detached builder that reports through
+  an `FTBatchProgress` object, plus a `@MainActor` polling Task that copies snapshots into
+  `ftBatchDone` / `ftBatchCurrent` and, when finished, unconditionally runs:
+  ```swift
+  self.ftBatchActive = false
+  self.ftBatchCurrent = ""
+  self.ftBatchProgress = nil
+  self.status = …; self.ftBatchSummary = …
+  ```
+- `cancelFullTextBatch()` (~line 812-815) is only:
+  ```swift
+  ftBatchProgress?.cancel()
+  ftBatchActive = false
+  ```
+  The old builder keeps running until the current book finishes (cancellation is only checked
+  between books), and the old polling Task is still alive.
+- Failure sequence: user cancels → `ftBatchActive` drops to false immediately → user starts a
+  NEW batch (new progress object stored in `ftBatchProgress`, new polling Task) → the OLD
+  polling Task sees its builder finish and overwrites the NEW batch's state: `ftBatchActive`
+  forced false, `ftBatchProgress` set to nil (the new batch loses its progress handle, so it can
+  no longer be cancelled), and status/summary replaced by the old batch's result.
+
+## Requirements (invariants; the mechanism is your choice — a generation token is suggested)
+1. A batch's completion handling may write shared batch state (`ftBatchActive`, `ftBatchCurrent`,
+   `ftBatchProgress`, `ftBatchDone`, `status`, `ftBatchSummary`) ONLY if that batch is still the
+   current one. A superseded batch's polling task must exit without touching state.
+2. It must not be possible to have two builders running as "the current batch" at once: after a
+   cancel, starting a new batch must wait for (or safely supersede) the old builder. E.g. keep a
+   separate `ftBatchSettling`/`cancelling` condition included in the start guard
+   (`guard !ftBatchActive` at ~line 736) until the old polling task has observed `finished`.
+   The UI must still show that a cancel is in progress rather than pretending nothing runs —
+   keep `status` informative.
+3. Normal (non-cancel) completion behaviour and messages stay exactly as they are, including the
+   stopped/failures summary variants.
+4. Out of scope: interrupting a single in-progress book build (the C `ft_build` call cannot be
+   cancelled mid-book). Do not change the core or the C ABI.
+
+## Verify
+```
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build   # 0 errors
+cd app && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test    # no failures (skips allowed)
+```
+Do NOT launch the GUI. Commit: `git add -A && git commit -m "fix: FT batch cancel race — generation-guard batch state writes"`.
+Report: diff stat, test output tail, commit hash, how the invariants are enforced, deviations.
