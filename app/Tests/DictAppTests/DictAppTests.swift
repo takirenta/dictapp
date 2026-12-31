@@ -438,4 +438,55 @@ final class DictAppTests: XCTestCase {
         XCTAssertEqual(NoteWriter.displayHeading("語源"), "語源")
         XCTAssertEqual(NoteWriter.displayHeading("しゃぜつ[謝絶]"), "謝絶")
     }
+
+    // MARK: - Full-text + heading merge
+
+    func testMergeFullTextHeadingHitsDedupesAndKeepsFTPositions() {
+        let ftBody = Hit(heading: "民主主義【みんしゅしゅぎ】",
+                         segments: [.text("FT本文")],
+                         dictTitle: "辞典A")
+        let subbookBody = Hit(heading: "民主主義【みんしゅしゅぎ】",
+                              segments: [.text("見出し本文")],
+                              dictTitle: "辞典A")
+        let subbook1 = Hit(heading: "民主主義",
+                           segments: [.text("サブブック1本文")],
+                           dictTitle: "辞典A（サブブック2）")
+        let subbook0Other = Hit(heading: "民主主義",
+                                segments: [.text("見出し本文")],
+                                dictTitle: "辞典A")
+        let otherDict = Hit(heading: "民主主義",
+                            segments: [.text("別辞典")],
+                            dictTitle: "辞典B")
+
+        let result = DictModel.mergeFullTextHeadingHits(
+            ft: [ftBody],
+            heading: [subbookBody, subbook1, subbook0Other, otherDict],
+            budget: 300
+        )
+
+        // FT hit stays first with its own body; same title+normalized heading is dropped.
+        XCTAssertEqual(result.hits.map(\.dictTitle), ["辞典A", "辞典A（サブブック2）", "辞典B"])
+        XCTAssertEqual(result.hits.map(\.heading), ["民主主義【みんしゅしゅぎ】", "民主主義", "民主主義"])
+        guard case .text(let firstBody)? = result.hits[0].segments.first else {
+            return XCTFail("expected text segment")
+        }
+        XCTAssertEqual(firstBody, "FT本文")
+        // Distinct dictTitle values: 辞典A, 辞典A（サブブック2）, 辞典B
+        XCTAssertEqual(result.booksWithHits, 3)
+    }
+
+    func testMergeFullTextHeadingHitsRespectsBudget() {
+        let ft = (0..<2).map { i in
+            Hit(heading: "語\(i)", segments: [.text("ft\(i)")], dictTitle: "辞典A")
+        }
+        let heading = (0..<5).map { i in
+            Hit(heading: "語\(i)", segments: [.text("h\(i)")], dictTitle: "辞典B")
+        }
+        let result = DictModel.mergeFullTextHeadingHits(ft: ft, heading: heading, budget: 4)
+        XCTAssertEqual(result.hits.count, 4)
+        XCTAssertEqual(result.hits.map(\.dictTitle), ["辞典A", "辞典A", "辞典B", "辞典B"])
+        // FT entries occupied both "語0"/"語1" in 辞典A, so heading 辞典B's 語0/語1 stay
+        // because dedupe is keyed by dictionary title as well as normalized heading.
+        XCTAssertEqual(result.booksWithHits, 2)
+    }
 }

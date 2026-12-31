@@ -687,31 +687,26 @@ final class DictModel: ObservableObject {
         let indexed = dicts.filter {
             $0.kind == .epwing && FileManager.default.fileExists(atPath: Self.fullTextIndexURL(for: $0.path).path)
         }
-        // MDict and dictionaries without an FTS index still take part via heading search,
-        // so turning 全文 on never loses the heading-only hits.
-        let headingOnly = dicts.filter { d in
-            d.kind != .epwing || !FileManager.default.fileExists(atPath: Self.fullTextIndexURL(for: d.path).path)
-        }
         guard !dicts.isEmpty else {
             setHits([])
             status = "全文索引がありません（設定 → 検索 から作成）"
             SearchHistoryStore.shared.setCount(0, for: q)
             return
         }
+        let allDicts = dicts
         let work = Task.detached(priority: .userInitiated) { () -> AllSearchResult in
-            var hits: [Hit] = []
-            var books = 0
+            var ftHits: [Hit] = []
+            var headingHits: [Hit] = []
             if !indexed.isEmpty {
-                let r = Self.searchAllFullTextSync(dicts: indexed, query: q)
-                hits = r.hits
-                books = r.booksWithHits
+                ftHits = Self.searchAllFullTextSync(dicts: indexed, query: q).hits
             }
-            if !headingOnly.isEmpty, hits.count < 300 {
-                let r = Self.searchAllBooks(dicts: headingOnly, query: q, method: 0)
-                hits.append(contentsOf: r.hits.prefix(300 - hits.count))
-                books += r.booksWithHits
+            // Heading search scans ALL subbooks, so it recovers headings that live only in
+            // subbook 1+ of indexed books (the FTS index covers subbook 0 only), as well as
+            // MDict / unindexed dictionaries. Merged after the FT hits.
+            if ftHits.count < 300 {
+                headingHits = Self.searchAllBooks(dicts: allDicts, query: q, method: 0).hits
             }
-            return AllSearchResult(hits: hits, booksWithHits: books)
+            return Self.mergeFullTextHeadingHits(ft: ftHits, heading: headingHits, budget: 300)
         }
         Task { @MainActor [weak self] in
             let result = await work.value
@@ -720,6 +715,31 @@ final class DictModel: ObservableObject {
             SearchHistoryStore.shared.setCount(result.hits.count, for: q)
             self.status = "\(result.hits.count) 件 / \(result.booksWithHits) 冊 / \(String(format: "%.3f", Date().timeIntervalSince(t0))) 秒（全文）"
         }
+    }
+
+    /// Merge FT hits with all-subbook heading hits, capped at `budget` total.
+    /// FT hits keep their front positions; heading hits follow, skipping any entry already
+    /// found under the same (dictTitle, normalizedHeading) key. `booksWithHits` counts the
+    /// distinct dictionary titles in the final merged list.
+    nonisolated static func mergeFullTextHeadingHits(ft: [Hit], heading: [Hit], budget: Int) -> AllSearchResult {
+        var out: [Hit] = []
+        out.reserveCapacity(min(budget, ft.count + heading.count))
+        var seen = Set<String>()
+        func key(_ hit: Hit) -> String {
+            hit.dictTitle + "\u{0}" + NoteWriter.normalizedHeading(hit.heading)
+        }
+        for hit in ft {
+            guard out.count < budget else { break }
+            out.append(hit)
+            seen.insert(key(hit))
+        }
+        for hit in heading {
+            guard out.count < budget else { break }
+            if seen.insert(key(hit)).inserted {
+                out.append(hit)
+            }
+        }
+        return AllSearchResult(hits: out, booksWithHits: Set(out.map(\.dictTitle)).count)
     }
 
     /// Search all candidate dictionaries' full-text indexes (8 hits/book, 300 total).
